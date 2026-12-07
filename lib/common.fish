@@ -24,6 +24,10 @@ set -g SIGNERS_DEFAULT "$CONFDIR/allowed_signers"
 set -g SIGNERS_CONF "$CONFDIR/signers.conf"
 set -g GITPKG_CONF "$CONFDIR/gitpkg.conf"
 
+# Temp-directory prefix. Shared with the tests so they can locate transient
+# directories (such as the build marker) without hardcoding the path format.
+set -g GITPKG_TMP_PREFIX "gitpkg"
+
 # Overridden by config and flags
 set -g CLONE_TIMEOUT 120
 set -g FETCH_TIMEOUT 30
@@ -93,8 +97,20 @@ set -g BUILD_OVERLAY ""
 set -g STATUS_TMPDIR ""
 set -g INSPECT_TMPDIR ""
 set -g _GITPKG_SIGNAL ""
+# Snapshot of a prior version's filelist/backup, taken before an update
+# overwrites the package database, and removed on exit.
+set -g REMOVE_FILELIST ""
+set -g REMOVE_BACKUPFILE ""
 
 function cleanup
+    if test -n "$REMOVE_FILELIST"; and test -f "$REMOVE_FILELIST"
+        command rm -f -- "$REMOVE_FILELIST"
+        set -g REMOVE_FILELIST ""
+    end
+    if test -n "$REMOVE_BACKUPFILE"; and test -f "$REMOVE_BACKUPFILE"
+        command rm -f -- "$REMOVE_BACKUPFILE"
+        set -g REMOVE_BACKUPFILE ""
+    end
     if test -n "$BUILD_OVERLAY"; and test -d "$BUILD_OVERLAY"
         command rm -rf -- "$BUILD_OVERLAY"
         set -g BUILD_OVERLAY ""
@@ -128,6 +144,18 @@ function _exit_if_signaled
     if test -n "$_GITPKG_SIGNAL"
         exit $_GITPKG_SIGNAL
     end
+end
+
+# Drop the update snapshot temp files taken by _stage_and_deploy.
+function _discard_snapshot
+    if test -n "$REMOVE_FILELIST"
+        command rm -f -- "$REMOVE_FILELIST"
+    end
+    if test -n "$REMOVE_BACKUPFILE"
+        command rm -f -- "$REMOVE_BACKUPFILE"
+    end
+    set -g REMOVE_FILELIST ""
+    set -g REMOVE_BACKUPFILE ""
 end
 
 function _validate_path

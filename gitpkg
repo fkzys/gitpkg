@@ -138,7 +138,7 @@ function cmd_inspect
             die "no sources for '$name'. Specify URL or run 'gitpkg repo-add <base_url>'."
     end
 
-    set -l tmpdir (mktemp -d /tmp/gitpkg-inspect.XXXXXX)
+    set -l tmpdir (mktemp -d /tmp/$GITPKG_TMP_PREFIX-inspect.XXXXXX)
     set -g INSPECT_TMPDIR "$tmpdir"
     set -l cloned 0
     for u in $clone_urls
@@ -224,16 +224,6 @@ function _install_single
             return 0
         end
         printf 'warning: %s is up to date -- reinstalling\n' "$name"
-        _remove_tracked "$name"
-        set -l saved_bkp_chk ""
-        if test -f "$dbdir/backup_checksums"
-            set saved_bkp_chk (command cat -- "$dbdir/backup_checksums")
-        end
-        command rm -rf -- "$dbdir"
-        if test -n "$saved_bkp_chk"
-            command mkdir -p -- "$dbdir"
-            printf '%s\n' "$saved_bkp_chk" >"$dbdir/backup_checksums"
-        end
     end
 
     set -l clone_urls
@@ -328,7 +318,7 @@ function _install_single
     end
 
     _exit_if_signaled
-    _stage_and_deploy "$name" "$dry_run" "$workdir" "$gitdir" 1
+    _stage_and_deploy "$name" "$dry_run" "$workdir" "$gitdir"
     set -l deploy_rc $status
 
     if test $deploy_rc -eq 0
@@ -339,6 +329,7 @@ function _install_single
 
         command mkdir -p -- "$dbdir"
 
+        command rm -f -- "$dbdir/urls" "$dbdir/collection"
         if test "$from_collection" -eq 1
             if test -n "$origin_url"
                 printf '%s\n' "$origin_url" >"$dbdir/urls"
@@ -535,13 +526,6 @@ function _update_standalone_package
         (string sub -l 8 -- "$old_commit") (string sub -l 8 -- "$new_commit")
     git -C "$srcdir" reset --hard "origin/$branch" >/dev/null 2>&1
 
-    if test -f "$srcdir/backup"
-        command cp -- "$srcdir/backup" "$dbdir/backup"
-    end
-    if test -f "$srcdir/depends"
-        command cp -- "$srcdir/depends" "$dbdir/depends"
-    end
-
     if test "$nodeps" -eq 0
         if not _check_package_deps "$srcdir"
             echo ""
@@ -554,7 +538,6 @@ function _update_standalone_package
     end
 
     _exit_if_signaled
-    _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$srcdir" "$srcdir"
 
     printf 'Updated %s\n' "$name"
@@ -674,13 +657,6 @@ function _update_collection_package
         die "$name: Makefile disappeared from collection $collection"
     end
 
-    if test -f "$workdir/backup"
-        command cp -- "$workdir/backup" "$dbdir/backup"
-    end
-    if test -f "$workdir/depends"
-        command cp -- "$workdir/depends" "$dbdir/depends"
-    end
-
     if test "$nodeps" -eq 0
         if not _check_package_deps "$workdir"
             echo ""
@@ -693,7 +669,6 @@ function _update_collection_package
     end
 
     _exit_if_signaled
-    _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$workdir" "$colldir"
 
     printf 'Updated %s\n' "$name"
@@ -823,7 +798,7 @@ function cmd_list
 end
 
 function cmd_status
-    set -g STATUS_TMPDIR (mktemp -d /tmp/gitpkg-status.XXXXXX)
+    set -g STATUS_TMPDIR (mktemp -d /tmp/$GITPKG_TMP_PREFIX-status.XXXXXX)
     set -l pids
     set -l tmpfiles
     set -l found 0
