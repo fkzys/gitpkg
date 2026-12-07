@@ -21,21 +21,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fish bubblewrap
+      - name: Install fish
+        run: sudo apt-get update && sudo apt-get install -y fish
       - name: Syntax check
         run: |
-          fish -n gitpkg
-          fish -n lib/common.fish
-          fish -n lib/sandbox.fish
-          fish -n lib/package.fish
-          fish -n tests/test_harness.fish
-          fish -n tests/test.fish
-          fish -n tests/test_integration.fish
-          fish -n completions/gitpkg.fish
+          for f in \
+            gitpkg \
+            lib/common.fish \
+            lib/sandbox.fish \
+            lib/package.fish \
+            tests/test_harness.fish \
+            tests/test.fish \
+            tests/test_integration.fish \
+            completions/gitpkg.fish
+          do
+            fish -n "$f" || exit 1
+          done
       - name: Unit tests
         run: fish tests/test.fish
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install fish and bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y fish bubblewrap
       - name: Integration tests
         run: sudo fish tests/test_integration.fish
