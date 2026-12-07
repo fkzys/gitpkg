@@ -376,11 +376,30 @@ function _stage_and_deploy
     # untouched, so this is the last safe abort point.
     _exit_if_signaled
 
-    # Replace the previous version's files and deploy the new ones. The package
-    # database is published only once the deployment has succeeded, so a failure
-    # or crash here leaves it describing the previous version rather than a
-    # half-applied one.
+    # Publish the new version in the package database before touching any
+    # installed file, so a later `remove` accounts for it even if the deployment
+    # fails part-way. The filelist goes through a temp file in $dbdir itself and
+    # is renamed into place: the rename is atomic (same filesystem, unlike a
+    # rename from /tmp) and the explicit 0644 mode keeps the list readable
+    # without root, as before.
     command mkdir -p -- "$dbdir"
+
+    command install -m 644 -- "$STAGED_FILELIST" "$dbdir/files.tmp"
+    set -l commit (git -C "$gitdir" rev-parse HEAD)
+    printf '%s\n' "$commit" >"$dbdir/commit.tmp"
+    mv -- "$dbdir/files.tmp" "$dbdir/files"
+    mv -- "$dbdir/commit.tmp" "$dbdir/commit"
+
+    command rm -f -- "$STAGED_FILELIST"
+    set -g STAGED_FILELIST ""
+
+    command rm -f -- "$dbdir/backup" "$dbdir/depends"
+    if test -f "$workdir/backup"
+        cp -- "$workdir/backup" "$dbdir/backup"
+    end
+    if test -f "$workdir/depends"
+        cp -- "$workdir/depends" "$dbdir/depends"
+    end
 
     set -l bkp_chk_tmp "$dbdir/backup_checksums.tmp"
     printf '' >"$bkp_chk_tmp"
@@ -390,7 +409,7 @@ function _stage_and_deploy
     end
 
     printf ':: Deploying %s (%d files)...\n' "$name" "$file_count"
-    for f in (command cat -- "$STAGED_FILELIST")
+    for f in (command cat -- "$dbdir/files")
         test -n "$f"; or continue
         set -l dest "/$f"
         set -l staged "$STAGE_DIR/$f"
@@ -439,19 +458,7 @@ function _stage_and_deploy
             set -l mode (command stat -c '%a' -- "$staged")
             command install -m "$mode" "$staged" "$dest"
         end
-    end <"$STAGED_FILELIST"
-
-    # The new version is on the system: publish it in the package database.
-    mv -- "$STAGED_FILELIST" "$dbdir/files"
-    set -g STAGED_FILELIST ""
-
-    command rm -f -- "$dbdir/backup" "$dbdir/depends"
-    if test -f "$workdir/backup"
-        cp -- "$workdir/backup" "$dbdir/backup"
-    end
-    if test -f "$workdir/depends"
-        cp -- "$workdir/depends" "$dbdir/depends"
-    end
+    end <"$dbdir/files"
 
     if test -s "$bkp_chk_tmp"
         mv -- "$bkp_chk_tmp" "$dbdir/backup_checksums"
@@ -463,8 +470,6 @@ function _stage_and_deploy
 
     command rm -rf -- "$STAGE_DIR"
     set -g STAGE_DIR ""
-
-    git -C "$gitdir" rev-parse HEAD >"$dbdir/commit"
 
     _record_checksums "$dbdir"
 
