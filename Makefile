@@ -11,12 +11,14 @@ SHAREDIR     = $(PREFIX)/share
 MANDIR       = $(SHAREDIR)/man
 ZSH_COMPDIR  = $(SHAREDIR)/zsh/site-functions
 BASH_COMPDIR = $(SHAREDIR)/bash-completion/completions
+FISH_COMPDIR = $(SHAREDIR)/fish/vendor_completions.d
 CONFDIR      = $(SYSCONFDIR)/$(pkgname)
 LICENSEDIR   = $(SHAREDIR)/licenses/$(pkgname)
 
 MANPAGES = man/gitpkg.8 man/gitpkg.conf.5
 
-# Generate groff from markdown (requires pandoc, run locally)
+UNIT_TESTS = tests/test.fish
+
 man: $(MANPAGES)
 
 man/%.8: man/%.8.md
@@ -31,14 +33,16 @@ clean:
 install:
 	install -Dm755 gitpkg $(DESTDIR)$(BINDIR)/gitpkg
 
-	install -Dm644 lib/common.sh  $(DESTDIR)$(LIBDIR)/common.sh
-	install -Dm644 lib/sandbox.sh $(DESTDIR)$(LIBDIR)/sandbox.sh
-	install -Dm644 lib/package.sh $(DESTDIR)$(LIBDIR)/package.sh
+	install -Dm644 lib/common.fish  $(DESTDIR)$(LIBDIR)/common.fish
+	install -Dm644 lib/sandbox.fish $(DESTDIR)$(LIBDIR)/sandbox.fish
+	install -Dm644 lib/package.fish $(DESTDIR)$(LIBDIR)/package.fish
 
 	install -Dm644 completions/_gitpkg \
 		$(DESTDIR)$(ZSH_COMPDIR)/_gitpkg
 	install -Dm644 completions/gitpkg.bash \
 		$(DESTDIR)$(BASH_COMPDIR)/gitpkg
+	install -Dm644 completions/gitpkg.fish \
+		$(DESTDIR)$(FISH_COMPDIR)/gitpkg.fish
 
 	install -Dm644 man/gitpkg.8 $(DESTDIR)$(MANDIR)/man8/gitpkg.8
 	install -Dm644 man/gitpkg.conf.5 $(DESTDIR)$(MANDIR)/man5/gitpkg.conf.5
@@ -61,6 +65,7 @@ uninstall:
 	rm -f  $(DESTDIR)$(MANDIR)/man5/gitpkg.conf.5
 	rm -f  $(DESTDIR)$(ZSH_COMPDIR)/_gitpkg
 	rm -f  $(DESTDIR)$(BASH_COMPDIR)/gitpkg
+	rm -f  $(DESTDIR)$(FISH_COMPDIR)/gitpkg.fish
 	rm -rf $(DESTDIR)$(LICENSEDIR)/
 	@echo "Note: $(CONFDIR)/ preserved. Remove manually if needed."
 
@@ -73,7 +78,11 @@ install-conf:
 	@echo "All configs force-installed."
 
 test:
-	bash tests/test.sh
+	@for t in $(UNIT_TESTS); do \
+		echo ""; \
+		echo "━━━ $$t ━━━"; \
+		fish "$$t" || exit 1; \
+	done
 
 test-root:
-	sudo bash tests/test_integration.sh
+	sudo fish tests/test_integration.fish

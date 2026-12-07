@@ -70,7 +70,7 @@ Build and install run inside a bubblewrap sandbox; see [security](docs/notes.md#
 
 ## Dependencies
 
-- `bash`, `git`, `make`, `find`, `awk`, `sha256sum`, `timeout`
+- `fish`, `git`, `make`, `find`, `awk`, `sha256sum`, `timeout`
 - `bubblewrap` (`bwrap`)
 - [`verify-lib`](https://github.com/fkzys/verify-lib)
 

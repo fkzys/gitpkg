@@ -4,25 +4,26 @@
 
 | File | Scope | Root | What it tests |
 |------|-------|------|---------------|
-| `test.sh` | Unit | No | `common.sh` + `sandbox.sh` — path validation, filelist/symlink checks, protected dirs, URL dedup, commit reading, escape stripping, Makefile target detection, system package detection |
-| `test_integration.sh` | Integration | Yes | Full lifecycle: install → update → remove via real `gitpkg` commands with a local git repo, bubblewrap sandbox, and file deployment |
+| `test.fish` | Unit | No | `common.fish` + `sandbox.fish` + `package.fish` — path validation, filelist/symlink checks, protected dirs, URL dedup, commit reading, escape stripping, Makefile target detection, system package detection, permission repair |
+| `test_integration.fish` | Integration | Yes | Full lifecycle: install → update → remove via real `gitpkg` commands with a local git repo, bubblewrap sandbox, and file deployment |
 
 ## Running
 
-```bash
+```fish
 # Unit tests (no root needed)
 make test
 
 # Integration tests (requires root + bubblewrap)
-sudo bash tests/test_integration.sh
+sudo fish tests/test_integration.fish
 ```
 
 ## How they work
 
-### Unit tests (`test.sh`)
+### Unit tests (`test.fish`)
 
-Sources `common.sh` and `sandbox.sh` directly, then exercises pure functions
-against temporary files. No network, no root, no real packages installed.
+Sources `common.fish`, `sandbox.fish`, and `package.fish` directly, then
+exercises pure functions against temporary files. No network, no root, no real
+packages installed.
 
 Covers:
 - `_validate_path`: absolute paths, traversal (`..`), newlines, empty strings
@@ -34,8 +35,9 @@ Covers:
 - `_strip_escape_sequences`: ANSI color codes, bold, plain text
 - `_has_make_target`: present/absent targets, whitespace before colon
 - `_is_system_managed`: real package manager query (system-dependent)
+- `_verify_permissions`: detection, repair, partial-failure reporting
 
-### Integration tests (`test_integration.sh`)
+### Integration tests (`test_integration.fish`)
 
 Creates a local bare git repo, clones it, and runs `gitpkg install`, `update`,
 `remove` against real files. Tests:
@@ -53,7 +55,7 @@ Self-installs gitpkg from source tree if not already installed, cleans up on exi
 
 ## Test environment
 
-- Unit tests create a temporary directory (`mktemp -d`) cleaned up via `trap EXIT`
+- Unit tests create a temporary directory (`mktemp -d`) cleaned up via `fish_exit`
 - No root privileges required for unit tests
 - Integration tests install/remove real files under `/usr/bin`, `/var/lib/gitpkg`
 - CI runs unit tests on every push; integration tests run with `sudo` on Ubuntu (see `.github/workflows/ci.yml`)

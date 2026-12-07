@@ -1,5 +1,3 @@
-# bash completion for gitpkg
-
 _gitpkg() {
     local cur prev words cword
     _init_completion || return
