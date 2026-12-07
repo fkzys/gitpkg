@@ -376,19 +376,18 @@ function _stage_and_deploy
     # untouched, so this is the last safe abort point.
     _exit_if_signaled
 
-    # Publish the new version in the package database before touching any
+    # Publish the new filelist in the package database before touching any
     # installed file, so a later `remove` accounts for it even if the deployment
     # fails part-way. The filelist goes through a temp file in $dbdir itself and
     # is renamed into place: the rename is atomic (same filesystem, unlike a
     # rename from /tmp) and the explicit 0644 mode keeps the list readable
-    # without root, as before.
+    # without root, as before. commit is written only after the deployment
+    # succeeds (below), so a deployment that dies part-way leaves the package
+    # looking out of date for `status`/`install --needed`.
     command mkdir -p -- "$dbdir"
 
     command install -m 644 -- "$STAGED_FILELIST" "$dbdir/files.tmp"
-    set -l commit (git -C "$gitdir" rev-parse HEAD)
-    printf '%s\n' "$commit" >"$dbdir/commit.tmp"
     mv -- "$dbdir/files.tmp" "$dbdir/files"
-    mv -- "$dbdir/commit.tmp" "$dbdir/commit"
 
     command rm -f -- "$STAGED_FILELIST"
     set -g STAGED_FILELIST ""
@@ -470,6 +469,11 @@ function _stage_and_deploy
 
     command rm -rf -- "$STAGE_DIR"
     set -g STAGE_DIR ""
+
+    # Record the deployed version only now: if the deployment dies part-way,
+    # commit stays at the previous version so `status`/`install --needed` treat
+    # the package as out of date and reinstall it.
+    git -C "$gitdir" rev-parse HEAD >"$dbdir/commit"
 
     _record_checksums "$dbdir"
 
