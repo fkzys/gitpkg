@@ -557,8 +557,10 @@ end
 
 printf '\n── Test 11: signal during update ──────────────\n'
 
-# Install PKG at its current remote HEAD, then push a version whose build
-# blocks, so an update can be interrupted in the middle of the build.
+# Install PKG at its current remote HEAD, then push a version whose *staging*
+# blocks, so the signal lands after the build but before the old version's
+# files are removed — the window where a premature $dbdir/files rewrite would
+# desync the database from the system.
 set -l out (gitpkg install "file://$REMOTE" --nosig --skip-inspect --nodeps -y 2>&1)
 if test $status -eq 0; and test -f "/usr/bin/$PKG"
     ok "PKG installed for the update-signal test"
@@ -566,10 +568,14 @@ else
     fail "PKG install failed: "(echo "$out" | tail -1)
 end
 set -g PRE_UPDATE_COMMIT (tr -cd 'a-f0-9' <"/var/lib/gitpkg/$PKG/commit")
+set -g PRE_UPDATE_FILES (tr -d '\n' <"/var/lib/gitpkg/$PKG/files")
 
-printf 'PREFIX = /usr\nbuild:\n\ttouch build.started\n\tcnt=0; while [ -f build.started ] && [ $$cnt -lt 300 ]; do sleep 0.1; cnt=$$((cnt+1)); done\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
-    "$PKG" >"$WORK/Makefile"
+# The new version stages an extra file, so its filelist differs from the old
+# one — otherwise a premature rewrite would be undetectable.
+printf 'PREFIX = /usr\ninstall:\n\ttouch build.started\n\tcnt=0; while [ -f build.started ] && [ $$cnt -lt 300 ]; do sleep 0.1; cnt=$$((cnt+1)); done\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n\tinstall -Dm755 myextra $(DESTDIR)$(PREFIX)/bin/%s-extra\n' \
+    "$PKG" "$PKG" >"$WORK/Makefile"
 printf '#!/bin/sh\necho v5\n' >"$WORK/mybin"
+printf '#!/bin/sh\necho extra\n' >"$WORK/myextra"
 _commit "v5"
 git -C "$WORK" push origin "$BRANCH" >/dev/null 2>&1
 
@@ -599,6 +605,12 @@ for sig in INT TERM
         ok "update SIG$sig did not advance the commit"
     else
         fail "update SIG$sig changed the recorded commit"
+    end
+    set -l nowfiles (tr -d '\n' <"/var/lib/gitpkg/$PKG/files")
+    if test "$nowfiles" = "$PRE_UPDATE_FILES"
+        ok "update SIG$sig left the file list unchanged"
+    else
+        fail "update SIG$sig rewrote the file list before removing the old version"
     end
 end
 

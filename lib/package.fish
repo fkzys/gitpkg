@@ -284,12 +284,11 @@ function _stage_and_deploy
     set -l gitdir $workdir
     if set -q argv[4]; and test -n "$argv[4]"; set gitdir $argv[4]; end
     set -l dbdir "$DBDIR/$name"
-    set -l dbdir_preexisted 0
-    test -d "$dbdir"; and set dbdir_preexisted 1
 
-    # The previous version (if any) is removed only after the new one is built
-    # and staged, so a signal during the build leaves it in place. Snapshot its
-    # filelist now, before staging overwrites $dbdir.
+    # The previous version (if any) is left untouched until the new one is
+    # built and staged. Snapshot its filelist/backup so it can be removed later,
+    # and keep the new filelist in a temp file so the package database is not
+    # modified before the point of no return.
     set -g REMOVE_FILELIST ""
     set -g REMOVE_BACKUPFILE ""
     if test -f "$dbdir/files"
@@ -321,40 +320,28 @@ function _stage_and_deploy
     command rm -rf -- "$BUILD_OVERLAY"
     set -g BUILD_OVERLAY ""
 
-    command mkdir -p -- "$dbdir"
+    set -g STAGED_FILELIST (mktemp /tmp/$GITPKG_TMP_PREFIX-files.XXXXXX)
+    find "$STAGE_DIR" -not -type d -printf '%P\n' | tr -d '\r' | sort >"$STAGED_FILELIST"
 
-    find "$STAGE_DIR" -not -type d -printf '%P\n' | tr -d '\r' | sort >"$dbdir/files.tmp"
-
-    if not _validate_filelist "$dbdir/files.tmp"
-        command rm -f -- "$dbdir/files.tmp"
+    if not _validate_filelist "$STAGED_FILELIST"
         command rm -rf -- "$STAGE_DIR"
         set -g STAGE_DIR ""
-        _discard_snapshot
-        test "$dbdir_preexisted" -eq 0; and command rm -rf -- "$dbdir"
+        _discard_tmp_files
         die "filelist contains dangerous paths — aborting"
     end
 
-    if not _validate_symlinks "$STAGE_DIR" "$dbdir/files.tmp"
-        command rm -f -- "$dbdir/files.tmp"
+    if not _validate_symlinks "$STAGE_DIR" "$STAGED_FILELIST"
         command rm -rf -- "$STAGE_DIR"
         set -g STAGE_DIR ""
-        _discard_snapshot
-        test "$dbdir_preexisted" -eq 0; and command rm -rf -- "$dbdir"
+        _discard_tmp_files
         die "staged symlinks contain path traversal — aborting"
     end
 
-    mv -- "$dbdir/files.tmp" "$dbdir/files"
-
-    set -l file_count (command wc -l <"$dbdir/files" | string trim)
+    set -l file_count (command wc -l <"$STAGED_FILELIST" | string trim)
     if test "$file_count" -eq 0
         command rm -rf -- "$STAGE_DIR"
         set -g STAGE_DIR ""
-        if test -n "$REMOVE_FILELIST"
-            command cp -- "$REMOVE_FILELIST" "$dbdir/files"
-        else if test "$dbdir_preexisted" -eq 0
-            command rm -rf -- "$dbdir"
-        end
-        _discard_snapshot
+        _discard_tmp_files
         die "make install produced no files"
     end
 
@@ -369,7 +356,7 @@ function _stage_and_deploy
 
     if test "$dry_run" -eq 1
         printf '   Would deploy %d files:\n' "$file_count"
-        for f in (command cat -- "$dbdir/files")
+        for f in (command cat -- "$STAGED_FILELIST")
             test -n "$f"; or continue
             if contains -- "$f" $backup_files; and test -e "/$f"
                 printf '   /%s  (backup — existing preserved)\n' "$f"
@@ -381,42 +368,29 @@ function _stage_and_deploy
         end
         command rm -rf -- "$STAGE_DIR"
         set -g STAGE_DIR ""
-        if test -n "$REMOVE_FILELIST"
-            # Replacing an installed version: leave its package database as it
-            # was before this dry run.
-            command cp -- "$REMOVE_FILELIST" "$dbdir/files"
-        else if test "$dbdir_preexisted" -eq 0
-            command rm -rf -- "$dbdir"
-        end
-        _discard_snapshot
+        _discard_tmp_files
         return 1
     end
 
-    # Past this point the package database is refreshed, the previous version
-    # removed, and the new one deployed. A signal up to here left the system
+    # Point of no return: the installed version and its database are still
     # untouched, so this is the last safe abort point.
     _exit_if_signaled
 
-    command rm -f -- "$dbdir/backup" "$dbdir/depends"
-    if test -f "$workdir/backup"
-        cp -- "$workdir/backup" "$dbdir/backup"
-    end
-    if test -f "$workdir/depends"
-        cp -- "$workdir/depends" "$dbdir/depends"
-    end
+    # Replace the previous version's files and deploy the new ones. The package
+    # database is published only once the deployment has succeeded, so a failure
+    # or crash here leaves it describing the previous version rather than a
+    # half-applied one.
+    command mkdir -p -- "$dbdir"
 
     set -l bkp_chk_tmp "$dbdir/backup_checksums.tmp"
     printf '' >"$bkp_chk_tmp"
 
-    # The new version is staged and the system is still untouched: now it is
-    # safe to remove the previous version's files before deploying the new one.
     if test -n "$REMOVE_FILELIST"
         _remove_tracked "$name" "$REMOVE_FILELIST" "$REMOVE_BACKUPFILE"
-        _discard_snapshot
     end
 
     printf ':: Deploying %s (%d files)...\n' "$name" "$file_count"
-    for f in (command cat -- "$dbdir/files")
+    for f in (command cat -- "$STAGED_FILELIST")
         test -n "$f"; or continue
         set -l dest "/$f"
         set -l staged "$STAGE_DIR/$f"
@@ -465,13 +439,27 @@ function _stage_and_deploy
             set -l mode (command stat -c '%a' -- "$staged")
             command install -m "$mode" "$staged" "$dest"
         end
-    end <"$dbdir/files"
+    end <"$STAGED_FILELIST"
+
+    # The new version is on the system: publish it in the package database.
+    mv -- "$STAGED_FILELIST" "$dbdir/files"
+    set -g STAGED_FILELIST ""
+
+    command rm -f -- "$dbdir/backup" "$dbdir/depends"
+    if test -f "$workdir/backup"
+        cp -- "$workdir/backup" "$dbdir/backup"
+    end
+    if test -f "$workdir/depends"
+        cp -- "$workdir/depends" "$dbdir/depends"
+    end
 
     if test -s "$bkp_chk_tmp"
         mv -- "$bkp_chk_tmp" "$dbdir/backup_checksums"
     else
         command rm -f -- "$bkp_chk_tmp" "$dbdir/backup_checksums"
     end
+
+    _discard_tmp_files
 
     command rm -rf -- "$STAGE_DIR"
     set -g STAGE_DIR ""

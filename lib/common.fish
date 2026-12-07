@@ -97,20 +97,30 @@ set -g BUILD_OVERLAY ""
 set -g STATUS_TMPDIR ""
 set -g INSPECT_TMPDIR ""
 set -g _GITPKG_SIGNAL ""
-# Snapshot of a prior version's filelist/backup, taken before an update
-# overwrites the package database, and removed on exit.
+# Transient temp files held while staging: a snapshot of the previous version's
+# filelist/backup, and the not-yet-published new filelist. Removed on exit.
 set -g REMOVE_FILELIST ""
 set -g REMOVE_BACKUPFILE ""
+set -g STAGED_FILELIST ""
 
-function cleanup
-    if test -n "$REMOVE_FILELIST"; and test -f "$REMOVE_FILELIST"
+# Drop the transient staging temp files.
+function _discard_tmp_files
+    if test -n "$STAGED_FILELIST"
+        command rm -f -- "$STAGED_FILELIST"
+        set -g STAGED_FILELIST ""
+    end
+    if test -n "$REMOVE_FILELIST"
         command rm -f -- "$REMOVE_FILELIST"
         set -g REMOVE_FILELIST ""
     end
-    if test -n "$REMOVE_BACKUPFILE"; and test -f "$REMOVE_BACKUPFILE"
+    if test -n "$REMOVE_BACKUPFILE"
         command rm -f -- "$REMOVE_BACKUPFILE"
         set -g REMOVE_BACKUPFILE ""
     end
+end
+
+function cleanup
+    _discard_tmp_files
     if test -n "$BUILD_OVERLAY"; and test -d "$BUILD_OVERLAY"
         command rm -rf -- "$BUILD_OVERLAY"
         set -g BUILD_OVERLAY ""
@@ -144,18 +154,6 @@ function _exit_if_signaled
     if test -n "$_GITPKG_SIGNAL"
         exit $_GITPKG_SIGNAL
     end
-end
-
-# Drop the update snapshot temp files taken by _stage_and_deploy.
-function _discard_snapshot
-    if test -n "$REMOVE_FILELIST"
-        command rm -f -- "$REMOVE_FILELIST"
-    end
-    if test -n "$REMOVE_BACKUPFILE"
-        command rm -f -- "$REMOVE_BACKUPFILE"
-    end
-    set -g REMOVE_FILELIST ""
-    set -g REMOVE_BACKUPFILE ""
 end
 
 function _validate_path
