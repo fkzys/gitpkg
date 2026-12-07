@@ -43,7 +43,7 @@ set -g EXPECTED_PERMS \
     /etc=755 /var=755 /tmp=1777 /run=755
 
 function die
-    if set -q _GITPKG_SIGNAL
+    if test -n "$_GITPKG_SIGNAL"
         exit $_GITPKG_SIGNAL
     end
     printf 'ERROR: %s\n' (string join ' ' -- $argv) >&2
@@ -92,6 +92,7 @@ set -g STAGE_DIR ""
 set -g BUILD_OVERLAY ""
 set -g STATUS_TMPDIR ""
 set -g INSPECT_TMPDIR ""
+set -g _GITPKG_SIGNAL ""
 
 function cleanup
     if test -n "$BUILD_OVERLAY"; and test -d "$BUILD_OVERLAY"
@@ -116,16 +117,15 @@ function cleanup
     end
 end
 
-# Signal handlers only record the intended status and clean up; calling exit
-# from inside a handler loses the status, so the code is applied by the normal
-# flow via _exit_if_signaled and by die.
+# A signal only records the intended status; calling exit from inside the
+# handler loses the status. The normal flow applies it via _exit_if_signaled
+# (and die), and cleanup runs once on the real exit through the EXIT trap.
 function _handle_signal
     set -g _GITPKG_SIGNAL $argv[1]
-    cleanup
 end
 
 function _exit_if_signaled
-    if set -q _GITPKG_SIGNAL
+    if test -n "$_GITPKG_SIGNAL"
         exit $_GITPKG_SIGNAL
     end
 end

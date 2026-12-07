@@ -99,6 +99,7 @@ function _clone_to
     set -l urls $argv[2..-1]
 
     for url in $urls
+        _exit_if_signaled
         printf '   Cloning %s ... ' "$url"
         set -l parent (dirname -- "$destdir")
         test -d "$parent"; or command mkdir -p -- "$parent"
@@ -128,6 +129,7 @@ function _find_in_collections
     test (count $collections) -gt 0; or return 1
 
     for coll in $collections
+        _exit_if_signaled
         set -l colldir "$COLLECTIONSDIR/$coll"
 
         if test -d "$colldir/.git"
@@ -281,6 +283,11 @@ function _stage_and_deploy
     if set -q argv[3]; and test -n "$argv[3]"; set workdir $argv[3]; end
     set -l gitdir $workdir
     if set -q argv[4]; and test -n "$argv[4]"; set gitdir $argv[4]; end
+    # Aborting is only safe before anything changes on the system. For install
+    # nothing is mutated before deploy, so abortable is 1; for update the old
+    # files are already removed by the caller, so it must run to completion (0).
+    set -l abortable 0
+    if set -q argv[5]; set abortable $argv[5]; end
     set -l dbdir "$DBDIR/$name"
 
     set -g STAGE_DIR (mktemp -d /tmp/gitpkg-stage.XXXXXX)
@@ -290,11 +297,17 @@ function _stage_and_deploy
     command chmod -R a+rX "$BUILD_OVERLAY"
     command chmod 777 "$STAGE_DIR"
 
+    if test "$abortable" -eq 1
+        _exit_if_signaled
+    end
     if _has_make_target "$BUILD_OVERLAY" build
         echo ":: Building $name..."
         _sandboxed_make build "$BUILD_OVERLAY"; or die "build failed for $name"
     end
 
+    if test "$abortable" -eq 1
+        _exit_if_signaled
+    end
     echo ":: Staging $name..."
     _sandboxed_make install "$BUILD_OVERLAY" "$STAGE_DIR"; or die "install failed for $name"
 
@@ -363,6 +376,9 @@ function _stage_and_deploy
     set -l bkp_chk_tmp "$dbdir/backup_checksums.tmp"
     printf '' >"$bkp_chk_tmp"
 
+    if test "$abortable" -eq 1
+        _exit_if_signaled
+    end
     printf ':: Deploying %s (%d files)...\n' "$name" "$file_count"
     for f in (command cat -- "$dbdir/files")
         test -n "$f"; or continue
@@ -436,6 +452,7 @@ function _remove_tracked
     set -l filelist "$DBDIR/$name/files"
     set -l backupfile "$DBDIR/$name/backup"
     test -f "$filelist"; or return 0
+    _exit_if_signaled
 
     set -l preserve
     if test -f "$backupfile"
@@ -573,6 +590,7 @@ function _verify_permissions
         set -l mode (command stat -c '%a' -- "$d")
         if test "$mode" != "$expected"
             if test "$fix" -eq 1
+                _exit_if_signaled
                 printf '   WARN: %s has mode %s, expected %s — fixing!\n' "$d" "$mode" "$expected"
                 if command chmod "$expected" "$d"
                     set fixed (math $fixed + 1)

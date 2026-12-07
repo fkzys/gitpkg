@@ -327,7 +327,8 @@ function _install_single
         end
     end
 
-    _stage_and_deploy "$name" "$dry_run" "$workdir" "$gitdir"
+    _exit_if_signaled
+    _stage_and_deploy "$name" "$dry_run" "$workdir" "$gitdir" 1
     set -l deploy_rc $status
 
     if test $deploy_rc -eq 0
@@ -552,6 +553,7 @@ function _update_standalone_package
         end
     end
 
+    _exit_if_signaled
     _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$srcdir" "$srcdir"
 
@@ -690,6 +692,7 @@ function _update_collection_package
         end
     end
 
+    _exit_if_signaled
     _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$workdir" "$colldir"
 
@@ -794,6 +797,7 @@ function _remove_single
     end
 
     printf ':: Removing %s...\n' "$name"
+    _exit_if_signaled
     _remove_tracked "$name"
     command rm -rf -- "$DBDIR/$name"
     if test -d "$SRCDIR/$name"
@@ -825,6 +829,7 @@ function cmd_status
     set -l found 0
 
     for d in $DBDIR/*/
+        _exit_if_signaled
         test -d "$d"; or continue
         set found 1
 
@@ -870,6 +875,7 @@ function cmd_status
     for pid in $pids
         wait $pid 2>/dev/null; or true
     end
+    _exit_if_signaled
     for tmp in $tmpfiles
         command cat -- "$tmp"
     end

@@ -10,7 +10,7 @@ if test (id -u) -ne 0
     echo "SKIP: requires root"
     exit 0
 end
-for dep in bwrap git make find sha256sum
+for dep in bwrap git make find sha256sum timeout
     command -sq "$dep"; or begin
         echo "SKIP: $dep not found"
         exit 0
@@ -63,6 +63,7 @@ set -g PKG "gitpkg-inttest-"(id -u)"-"(random)
 set -g REMOTE "$TMP/$PKG"
 set -g WORK "$TMP/work"
 set -g PKG2 ""
+set -g PKG3 ""
 set -g V1 ""
 
 function cleanup --on-event fish_exit
@@ -73,6 +74,11 @@ function cleanup --on-event fish_exit
         command rm -rf "/var/lib/gitpkg/$PKG2"
         command rm -rf "/var/cache/gitpkg/$PKG2"
         command rm -f "/usr/bin/$PKG2"
+    end
+    if test -n "$PKG3"
+        command rm -rf "/var/lib/gitpkg/$PKG3"
+        command rm -rf "/var/cache/gitpkg/$PKG3"
+        command rm -f "/usr/bin/$PKG3"
     end
     command rm -f "$LOCK_FILE"
     command rm -rf "$LOCK_FILE.d"
@@ -101,6 +107,23 @@ function _commit
     env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
         GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
         git -C "$WORK" commit -m "$msg" >/dev/null 2>&1
+end
+
+# Wait until a build has started (its marker exists), so a signal is delivered
+# while the build runs rather than before/after it.
+function _wait_build_marker
+    for i in (seq 400)
+        if test (count (command find /tmp -maxdepth 2 -path '/tmp/gitpkg-build.*/build.started' -print -quit 2>/dev/null)) -gt 0
+            return 0
+        end
+        sleep 0.1
+    end
+    return 1
+end
+
+# Let the blocked build finish.
+function _release_build_marker
+    command find /tmp -maxdepth 2 -path '/tmp/gitpkg-build.*/build.started' -delete 2>/dev/null
 end
 
 # Create local bare remote + working clone
@@ -424,6 +447,92 @@ if not test -d "/var/lib/gitpkg/$PKG2"
     ok "PKG2 dbdir removed"
 else
     fail "PKG2 dbdir still exists"
+end
+
+printf '\n── Test 10: signal handling ───────────────────\n'
+
+# Package whose build starts, then blocks until the test releases it.
+set -g PKG3 "gitpkg-inttest3-"(id -u)"-"(random)
+set -g REMOTE3 "$TMP/$PKG3"
+set -g WORK3 "$TMP/work3"
+
+git -c init.defaultBranch=main init --bare "$REMOTE3" >/dev/null 2>&1
+git clone "$REMOTE3" "$WORK3" >/dev/null 2>&1
+
+printf 'PREFIX = /usr\nbuild:\n\ttouch build.started\n\tcnt=0; while [ -f build.started ] && [ $$cnt -lt 300 ]; do sleep 0.1; cnt=$$((cnt+1)); done\ninstall:\n\tinstall -Dm755 mybin3 $(DESTDIR)$(PREFIX)/bin/%s\n' \
+    "$PKG3" >"$WORK3/Makefile"
+printf '#!/bin/sh\necho sig\n' >"$WORK3/mybin3"
+chmod +x "$WORK3/mybin3"
+env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
+    git -C "$WORK3" add -A >/dev/null 2>&1
+env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
+    git -C "$WORK3" commit -m "initial" >/dev/null 2>&1
+git -C "$WORK3" push origin main >/dev/null 2>&1
+
+# Runs gitpkg in the background and records its pid and true exit status
+# (fish's own wait does not propagate the exit status).
+printf '%s\n' \
+    '#!/bin/sh' \
+    'cmd=$1; pidfile=$2; statusfile=$3; shift 3' \
+    '"$cmd" "$@" >/dev/null 2>&1 &' \
+    'pid=$!' \
+    'echo "$pid" > "$pidfile"' \
+    'wait "$pid"' \
+    'echo "$?" > "$statusfile"' >"$TMP/wrap.sh"
+
+for sig in INT TERM
+    command find /tmp -maxdepth 1 \( -name 'gitpkg-build.*' -o -name 'gitpkg-stage.*' \) -exec rm -rf {} + 2>/dev/null
+    set -l pidfile "$TMP/pid.$sig"
+    set -l statusfile "$TMP/status.$sig"
+    command rm -f "$pidfile" "$statusfile"
+
+    sh "$TMP/wrap.sh" gitpkg "$pidfile" "$statusfile" \
+        install "file://$REMOTE3" --nosig --skip-inspect --nodeps -y &
+    set -l wpid $last_pid
+
+    set -l cpid ""
+    for i in (seq 400)
+        if test -s "$pidfile"
+            set cpid (command cat "$pidfile")
+            break
+        end
+        sleep 0.1
+    end
+
+    if test -z "$cpid"
+        fail "SIG$sig: gitpkg pid not recorded"
+        _release_build_marker
+    else if _wait_build_marker
+        kill -$sig $cpid 2>/dev/null
+        _release_build_marker
+    else
+        fail "SIG$sig: build marker never appeared"
+        kill -$sig $cpid 2>/dev/null
+        _release_build_marker
+    end
+
+    wait $wpid
+    set -l rc (command cat "$statusfile" 2>/dev/null)
+    set -l want 130
+    test "$sig" = TERM; and set want 143
+    if test -n "$rc"; and test "$rc" -eq "$want"
+        ok "SIG$sig exits $want"
+    else
+        fail "SIG$sig exited '$rc' (want $want)"
+    end
+    if not test -e "$LOCK_FILE"; and not test -d "$LOCK_FILE.d"
+        ok "lock released after SIG$sig"
+    else
+        fail "lock leaked after SIG$sig"
+    end
+    if not test -e "/usr/bin/$PKG3"
+        ok "no partial deploy after SIG$sig"
+    else
+        fail "partial deploy after SIG$sig"
+    end
+    command rm -rf "/var/lib/gitpkg/$PKG3" "/var/cache/gitpkg/$PKG3" "/usr/bin/$PKG3"
 end
 
 printf '\n════════════════════════════════════════════════\n'
