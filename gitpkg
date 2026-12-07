@@ -13,9 +13,6 @@ set -gx GIT_TERMINAL_PROMPT 0
 
 set -g SCRIPT_DIR (dirname (realpath -- (status filename)))
 set -g LIBDIR "/usr/lib/gitpkg"
-if set -q GITPKG_LIBDIR; and test -n "$GITPKG_LIBDIR"
-    set -g LIBDIR "$GITPKG_LIBDIR"
-end
 
 function _src
     set -l path (command verify-lib "$argv[1]" "$LIBDIR/")
@@ -28,7 +25,9 @@ for lib in common sandbox package
 end
 
 if not set -q _GITPKG_NO_INIT
-    trap 'cleanup' EXIT INT TERM
+    trap 'cleanup' EXIT
+    trap 'cleanup; trap - EXIT; exit 130' INT
+    trap 'cleanup; trap - EXIT; exit 143' TERM
     _load_config
 end
 

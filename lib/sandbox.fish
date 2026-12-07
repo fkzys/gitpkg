@@ -9,7 +9,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 function _build_bwrap_args
-    set -l args \
+    set -g _BWRAP_ARGS \
         --die-with-parent \
         --new-session \
         --unshare-pid \
@@ -20,30 +20,28 @@ function _build_bwrap_args
         --setenv HOME "$HOME" \
         --setenv TERM "dumb"
 
-    test -d /usr; and set -a args --ro-bind /usr /usr
+    test -d /usr; and set -a _BWRAP_ARGS --ro-bind /usr /usr
 
     for d in /bin /lib /lib64 /lib32 /sbin
         if test -L "$d"
-            set -a args --symlink (readlink -- "$d") "$d"
+            set -a _BWRAP_ARGS --symlink (readlink -- "$d") "$d"
         else if test -d "$d"
-            set -a args --ro-bind "$d" "$d"
+            set -a _BWRAP_ARGS --ro-bind "$d" "$d"
         end
     end
 
-    set -a args --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run
-    test -d /dev/shm; and set -a args --dev-bind /dev/shm /dev/shm
-    test -d /sys; and set -a args --ro-bind /sys /sys
-    test -d /etc; and set -a args --ro-bind /etc /etc
+    set -a _BWRAP_ARGS --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run
+    test -d /dev/shm; and set -a _BWRAP_ARGS --dev-bind /dev/shm /dev/shm
+    test -d /sys; and set -a _BWRAP_ARGS --ro-bind /sys /sys
+    test -d /etc; and set -a _BWRAP_ARGS --ro-bind /etc /etc
 
     if test -L /etc/resolv.conf
         set -l resolved (realpath /etc/resolv.conf 2>/dev/null)
         set -l resolv_dir (dirname -- "$resolved")
         if test -n "$resolv_dir"; and string match -q '/run/*' -- "$resolv_dir"; and test -d "$resolv_dir"
-            set -a args --ro-bind "$resolv_dir" "$resolv_dir"
+            set -a _BWRAP_ARGS --ro-bind "$resolv_dir" "$resolv_dir"
         end
     end
-
-    printf '%s\n' $args
 end
 
 function _sandboxed_make
@@ -54,7 +52,8 @@ function _sandboxed_make
         set destdir $argv[3]
     end
 
-    set -l bwrap_args (_build_bwrap_args)
+    _build_bwrap_args
+    set -l bwrap_args $_BWRAP_ARGS
     set -a bwrap_args --bind "$workdir" "$workdir"
     test -n "$destdir"; and set -a bwrap_args --bind "$destdir" "$destdir"
 

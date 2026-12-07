@@ -71,12 +71,15 @@ function acquire_lock
         set holder (command cat -- "$lockdir/pid" 2>/dev/null)
     end
     if test -n "$holder"; and not command kill -0 "$holder" 2>/dev/null
-        command rm -rf -- "$lockdir"
+        set -l stale "$lockdir.stale.$fish_pid."(random)
+        command mv -- "$lockdir" "$stale" 2>/dev/null
         if command mkdir -- "$lockdir" 2>/dev/null
+            command rm -rf -- "$stale"
             printf '%s\n' $fish_pid >"$lockdir/pid"
             set -g LOCK_ACQUIRED 1
             return 0
         end
+        command rm -rf -- "$stale"
     end
 
     die "another gitpkg operation is running"
@@ -89,12 +92,15 @@ set -g STATUS_TMPDIR ""
 function cleanup
     if test -n "$BUILD_OVERLAY"; and test -d "$BUILD_OVERLAY"
         command rm -rf -- "$BUILD_OVERLAY"
+        set -g BUILD_OVERLAY ""
     end
     if test -n "$STAGE_DIR"; and test -d "$STAGE_DIR"
         command rm -rf -- "$STAGE_DIR"
+        set -g STAGE_DIR ""
     end
     if test -n "$STATUS_TMPDIR"; and test -d "$STATUS_TMPDIR"
         command rm -rf -- "$STATUS_TMPDIR"
+        set -g STATUS_TMPDIR ""
     end
     if test "$LOCK_ACQUIRED" -eq 1
         command rm -rf -- "$LOCK_FILE.d"
