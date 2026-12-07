@@ -26,8 +26,8 @@ end
 
 if not set -q _GITPKG_NO_INIT
     trap 'cleanup' EXIT
-    trap 'cleanup; trap - EXIT; exit 130' INT
-    trap 'cleanup; trap - EXIT; exit 143' TERM
+    trap '_handle_signal 130' INT
+    trap '_handle_signal 143' TERM
     _load_config
 end
 
@@ -139,6 +139,7 @@ function cmd_inspect
     end
 
     set -l tmpdir (mktemp -d /tmp/gitpkg-inspect.XXXXXX)
+    set -g INSPECT_TMPDIR "$tmpdir"
     set -l cloned 0
     for u in $clone_urls
         printf '   Fetching %s ... ' "$u"
@@ -150,20 +151,24 @@ function cmd_inspect
         echo "fail"
         command rm -rf -- "$tmpdir/repo"
     end
+    _exit_if_signaled
 
     if test "$cloned" -eq 1; and test -f "$tmpdir/repo/Makefile"
         _show_makefile "$tmpdir/repo/Makefile"
         command rm -rf -- "$tmpdir"
+        set -g INSPECT_TMPDIR ""
         return 0
     end
 
     if _find_in_collections "$name" 1
         _show_makefile "$_FOUND_WORKDIR/Makefile"
         command rm -rf -- "$tmpdir"
+        set -g INSPECT_TMPDIR ""
         return 0
     end
 
     command rm -rf -- "$tmpdir"
+    set -g INSPECT_TMPDIR ""
     die "no Makefile found for $name"
 end
 
@@ -190,6 +195,7 @@ function cmd_install
             set url "$arg"
         end
         _install_single "$name" "$dry_run" "$skip_inspect" "$needed" "$nodeps" "$nosig" "$url"
+        _exit_if_signaled
     end
 end
 
@@ -260,6 +266,7 @@ function _install_single
             set gitdir "$srcdir"
         end
     end
+    _exit_if_signaled
 
     if test -n "$workdir"; and not test -f "$workdir/Makefile"
         command rm -rf -- "$srcdir"
@@ -391,6 +398,7 @@ function cmd_update
             test -d "$d"; or continue
             set found 1
             _update_single (basename -- "$d") "$dry_run" "$skip_inspect" "$nodeps" "$nosig"
+            _exit_if_signaled
         end
         test "$found" -eq 1; or echo "No packages installed."
         return 0
@@ -398,6 +406,7 @@ function cmd_update
 
     for name in $args
         _update_single "$name" "$dry_run" "$skip_inspect" "$nodeps" "$nosig"
+        _exit_if_signaled
     end
 end
 
@@ -712,6 +721,7 @@ function cmd_remove
 
     for name in $names
         _remove_single "$name" "$dry_run" "$yes" "$nodeps"
+        _exit_if_signaled
     end
 end
 
@@ -1298,3 +1308,5 @@ switch "$COMMAND"
     case '*'
         die "unknown command: $COMMAND"
 end
+
+_exit_if_signaled

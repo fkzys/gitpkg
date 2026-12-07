@@ -43,6 +43,9 @@ set -g EXPECTED_PERMS \
     /etc=755 /var=755 /tmp=1777 /run=755
 
 function die
+    if set -q _GITPKG_SIGNAL
+        exit $_GITPKG_SIGNAL
+    end
     printf 'ERROR: %s\n' (string join ' ' -- $argv) >&2
     exit 1
 end
@@ -88,6 +91,7 @@ end
 set -g STAGE_DIR ""
 set -g BUILD_OVERLAY ""
 set -g STATUS_TMPDIR ""
+set -g INSPECT_TMPDIR ""
 
 function cleanup
     if test -n "$BUILD_OVERLAY"; and test -d "$BUILD_OVERLAY"
@@ -102,9 +106,27 @@ function cleanup
         command rm -rf -- "$STATUS_TMPDIR"
         set -g STATUS_TMPDIR ""
     end
+    if test -n "$INSPECT_TMPDIR"; and test -d "$INSPECT_TMPDIR"
+        command rm -rf -- "$INSPECT_TMPDIR"
+        set -g INSPECT_TMPDIR ""
+    end
     if test "$LOCK_ACQUIRED" -eq 1
         command rm -rf -- "$LOCK_FILE.d"
         set -g LOCK_ACQUIRED 0
+    end
+end
+
+# Signal handlers only record the intended status and clean up; calling exit
+# from inside a handler loses the status, so the code is applied by the normal
+# flow via _exit_if_signaled and by die.
+function _handle_signal
+    set -g _GITPKG_SIGNAL $argv[1]
+    cleanup
+end
+
+function _exit_if_signaled
+    if set -q _GITPKG_SIGNAL
+        exit $_GITPKG_SIGNAL
     end
 end
 
