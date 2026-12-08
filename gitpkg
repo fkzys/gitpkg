@@ -210,15 +210,6 @@ _install_single() {
             return
         fi
         printf 'warning: %s is up to date -- reinstalling\n' "$name"
-        _remove_tracked "$name"
-        # Preserve backup checksums for config file handling across reinstall
-        local _saved_bkp_chk=""
-        [[ -f "${dbdir}/backup_checksums" ]] && _saved_bkp_chk=$(cat "${dbdir}/backup_checksums")
-        rm -rf "$dbdir"
-        if [[ -n "$_saved_bkp_chk" ]]; then
-            mkdir -p "$dbdir"
-            printf '%s\n' "$_saved_bkp_chk" > "${dbdir}/backup_checksums"
-        fi
     fi
 
     local -a clone_urls=()
@@ -331,6 +322,7 @@ _install_single() {
                     done
                 } > "${dbdir}/urls"
             fi
+            rm -f "${dbdir}/collection"
         fi
 
         local commit
@@ -504,17 +496,12 @@ _update_standalone_package() {
     printf ':: Updating %s [%s -> %s]...\n' "$name" "${old_commit:0:8}" "${new_commit:0:8}"
     git -C "$srcdir" reset --hard "origin/${branch}" &>/dev/null
 
-    # Sync metadata to dbdir (keeps database self-contained)
-    [[ -f "${srcdir}/backup" ]]  && cp "${srcdir}/backup"  "${dbdir}/backup"
-    [[ -f "${srcdir}/depends" ]] && cp "${srcdir}/depends" "${dbdir}/depends"
-
     if [[ "$nodeps" -eq 0 ]] && ! _check_package_deps "$srcdir"; then
         echo ""
         read -rp "   Dependencies missing. Continue anyway? [y/N] " answer
         [[ "$answer" =~ ^[Yy] ]] || { printf 'Skipped %s.\n' "$name"; return; }
     fi
 
-    _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$srcdir" "$srcdir"
 
     printf 'Updated %s\n' "$name"
@@ -638,17 +625,12 @@ _update_collection_package() {
         die "${name}: Makefile disappeared from collection ${collection}"
     fi
 
-    # Sync metadata to dbdir (keeps database self-contained)
-    [[ -f "${workdir}/backup" ]]  && cp "${workdir}/backup"  "${dbdir}/backup"
-    [[ -f "${workdir}/depends" ]] && cp "${workdir}/depends" "${dbdir}/depends"
-
     if [[ "$nodeps" -eq 0 ]] && ! _check_package_deps "$workdir"; then
         echo ""
         read -rp "   Dependencies missing. Continue anyway? [y/N] " answer
         [[ "$answer" =~ ^[Yy] ]] || { printf 'Skipped %s.\n' "$name"; return; }
     fi
 
-    _remove_tracked "$name"
     _stage_and_deploy "$name" 0 "$workdir" "$colldir"
 
     printf 'Updated %s\n' "$name"

@@ -75,12 +75,18 @@ acquire_lock() {
 STAGE_DIR=""
 BUILD_OVERLAY=""
 STATUS_TMPDIR=""
+STAGE_FILELIST=""
+OLD_FILES_SNAPSHOT=""
+OLD_BACKUP_SNAPSHOT=""
 
 cleanup() {
     set +e
     [[ -n "$BUILD_OVERLAY" && -d "$BUILD_OVERLAY" ]] && rm -rf "$BUILD_OVERLAY"
     [[ -n "$STAGE_DIR" && -d "$STAGE_DIR" ]] && rm -rf "$STAGE_DIR"
     [[ -n "$STATUS_TMPDIR" && -d "$STATUS_TMPDIR" ]] && rm -rf "$STATUS_TMPDIR"
+    [[ -n "$STAGE_FILELIST" && -f "$STAGE_FILELIST" ]] && rm -f "$STAGE_FILELIST"
+    [[ -n "$OLD_FILES_SNAPSHOT" && -f "$OLD_FILES_SNAPSHOT" ]] && rm -f "$OLD_FILES_SNAPSHOT"
+    [[ -n "$OLD_BACKUP_SNAPSHOT" && -f "$OLD_BACKUP_SNAPSHOT" ]] && rm -f "$OLD_BACKUP_SNAPSHOT"
     if [[ "$LOCK_ACQUIRED" -eq 1 ]]; then
         flock -u 9 2>/dev/null
         exec 9>&- 2>/dev/null
@@ -225,7 +231,9 @@ _load_config() {
 
 if [[ -z "${_GITPKG_NO_INIT:-}" ]]; then
     trap cleanup EXIT
-    trap 'exit 1' TERM INT HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     _load_config
 fi
 

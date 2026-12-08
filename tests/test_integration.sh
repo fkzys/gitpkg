@@ -66,8 +66,12 @@ WORK="${TMP}/work"
 cleanup() {
     set +e
     rm -rf "/var/lib/gitpkg/${PKG}" "/var/lib/gitpkg/${PKG2:-}"
+    rm -rf "/var/lib/gitpkg/${PKG3:-}" "/var/lib/gitpkg/${PKG4:-}"
+    rm -rf "/var/lib/gitpkg/${NOCMT:-}"
     rm -rf "/var/cache/gitpkg/${PKG}" "/var/cache/gitpkg/${PKG2:-}"
+    rm -rf "/var/cache/gitpkg/${PKG3:-}" "/var/cache/gitpkg/${PKG4:-}"
     rm -f "/usr/bin/${PKG}" "/usr/bin/${PKG2:-}"
+    rm -f "/usr/bin/${PKG3:-}" "/usr/bin/${PKG4:-}"
     rm -f "$LOCK_FILE"
     rm -rf "$TMP"
     if [[ $_SELF_INSTALLED -eq 1 ]]; then
@@ -85,13 +89,97 @@ printf '════════════════════════
 
 # ── Helpers ────────────────────────────────────────────────
 
+_commit_at() {
+    local dir="$1" msg="$2"
+    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
+        git -C "$dir" add -A &>/dev/null
+    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
+        git -C "$dir" commit -m "$msg" &>/dev/null
+}
+
 _commit() {
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
-        git -C "$WORK" add -A &>/dev/null
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
-        git -C "$WORK" commit -m "$1" &>/dev/null
+    _commit_at "$WORK" "$1"
+}
+
+_wait_for_glob() {
+    local pattern="$1"
+    local deadline=$((SECONDS + 60))
+    while (( SECONDS < deadline )); do
+        compgen -G "$pattern" >/dev/null && return 0
+    done
+    return 1
+}
+
+_db_fingerprint() {
+    local dir="$1"
+    find "$dir" -printf '%P|%y|%m|%s|%T@\n' | sort
+    find "$dir" -type f -print0 | sort -z | xargs -0 -r sha256sum
+}
+
+_assert_pkg3_state() {
+    local label="$1"
+    local out stored
+    out=$("/usr/bin/${PKG3}" 2>&1 || true)
+    [[ "$out" == "v1" ]] && ok "$label: binary still v1" || fail "$label: binary is ${out}"
+    cmp -s "${TMP}/pkg3.files.v1" "/var/lib/gitpkg/${PKG3}/files" \
+        && ok "$label: files list unchanged" \
+        || fail "$label: files list changed"
+    stored=$(tr -cd 'a-f0-9' < "/var/lib/gitpkg/${PKG3}/commit")
+    [[ "$stored" == "$V1_3" ]] \
+        && ok "$label: commit unchanged" \
+        || fail "$label: commit changed to ${stored:0:12}"
+    [[ ! -e "$LOCK_FILE" ]] && ok "$label: lock file cleaned" || fail "$label: lock file remains"
+    if flock -n "$LOCK_FILE" true; then
+        ok "$label: lock released"
+    else
+        fail "$label: lock still held"
+    fi
+}
+
+_run_update_with_signal() {
+    local sig="$1" expected="$2"
+    local pidfile="${TMP}/gitpkg-${sig}.pid"
+    local outfile="${TMP}/gitpkg-${sig}.out"
+    local -a children=()
+    local pid child rc runner
+
+    rm -f "$pidfile" /tmp/gitpkg-build.*/build.started."${PKG3}" 2>/dev/null
+
+    setsid -w env --default-signal=INT --default-signal=TERM --default-signal=HUP \
+        bash -c 'echo $$ > "$1"; exec gitpkg update "$2" --nosig --skip-inspect --nodeps' \
+        _ "$pidfile" "$PKG3" >"$outfile" 2>&1 &
+    runner=$!
+
+    if ! _wait_for_glob "/tmp/gitpkg-build.*/build.started.${PKG3}"; then
+        fail "$sig: build marker not reached"
+        kill -KILL "$runner" 2>/dev/null || true
+        pkill -KILL -P "$runner" 2>/dev/null || true
+        wait "$runner" 2>/dev/null
+        return
+    fi
+
+    pid=$(cat "$pidfile" 2>/dev/null || true)
+    if [[ -z "$pid" ]]; then
+        fail "$sig: gitpkg pid not recorded"
+        kill -KILL "$runner" 2>/dev/null || true
+        pkill -KILL -P "$runner" 2>/dev/null || true
+        wait "$runner" 2>/dev/null
+        return
+    fi
+
+    mapfile -t children < <(pgrep -P "$pid")
+    kill -"$sig" "$pid" 2>/dev/null || true
+    for child in "${children[@]}"; do
+        kill -"$sig" -- "-$child" 2>/dev/null || kill -"$sig" "$child" 2>/dev/null || true
+    done
+
+    wait "$runner"; rc=$?
+    [[ "$rc" -eq "$expected" ]] \
+        && ok "$sig: exit code $expected" \
+        || fail "$sig: exit code $rc (want $expected)"
+    _assert_pkg3_state "$sig"
 }
 
 # ── Create local bare remote + working clone ──────────────
@@ -366,6 +454,151 @@ fi
 [[ ! -f "/usr/bin/${PKG2}" ]] && ok "PKG2 binary removed" || fail "PKG2 binary still exists"
 [[ ! -d "/var/lib/gitpkg/${PKG}" ]]  && ok "PKG dbdir removed"  || fail "PKG dbdir still exists"
 [[ ! -d "/var/lib/gitpkg/${PKG2}" ]] && ok "PKG2 dbdir removed" || fail "PKG2 dbdir still exists"
+
+# ══════════════════════════════════════════════════════════
+# Test 10 — failed build keeps the installed version
+# ══════════════════════════════════════════════════════════
+
+printf '\n── Test 10: failed build preserves package ────\n'
+
+PKG3="gitpkg-inttest3-${$}-${RANDOM}"
+REMOTE3="${TMP}/${PKG3}"
+WORK3="${TMP}/work3"
+
+git -c init.defaultBranch=main init --bare "$REMOTE3" &>/dev/null
+git clone "$REMOTE3" "$WORK3" &>/dev/null
+
+printf 'PREFIX = /usr\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
+    "$PKG3" > "${WORK3}/Makefile"
+printf '#!/bin/sh\necho v1\n' > "${WORK3}/mybin"
+chmod +x "${WORK3}/mybin"
+_commit_at "$WORK3" v1
+git -C "$WORK3" push origin main &>/dev/null
+V1_3=$(git -C "$WORK3" rev-parse HEAD)
+
+if output=$(gitpkg install "file://${REMOTE3}" --nosig --skip-inspect --nodeps -y 2>&1); then
+    ok "PKG3 v1 installed"
+else
+    fail "PKG3 v1 install failed: $(echo "$output" | tail -1)"
+fi
+
+cp "/var/lib/gitpkg/${PKG3}/files" "${TMP}/pkg3.files.v1"
+
+printf 'PREFIX = /usr\nbuild:\n\t@echo boom >&2; exit 1\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
+    "$PKG3" > "${WORK3}/Makefile"
+printf '#!/bin/sh\necho v2\n' > "${WORK3}/mybin"
+_commit_at "$WORK3" v2
+git -C "$WORK3" push origin main &>/dev/null
+
+if output=$(gitpkg update "$PKG3" --nosig --skip-inspect --nodeps 2>&1); then
+    fail "update with failing build unexpectedly exited 0"
+else
+    ok "update with failing build exited nonzero"
+fi
+
+out=$("/usr/bin/${PKG3}" 2>&1 || true)
+[[ "$out" == "v1" ]] \
+    && ok "failed build kept v1 binary" \
+    || fail "failed build changed binary: ${out}"
+cmp -s "${TMP}/pkg3.files.v1" "/var/lib/gitpkg/${PKG3}/files" \
+    && ok "failed build kept files list" \
+    || fail "failed build changed files list"
+stored=$(tr -cd 'a-f0-9' < "/var/lib/gitpkg/${PKG3}/commit")
+[[ "$stored" == "$V1_3" ]] \
+    && ok "failed build kept commit" \
+    || fail "failed build changed commit"
+
+# ══════════════════════════════════════════════════════════
+# Test 11 — SIGINT and SIGTERM during build
+# ══════════════════════════════════════════════════════════
+
+printf '\n── Test 11: signals during build ──────────────\n'
+
+printf 'PREFIX = /usr\nbuild:\n\t@touch "$(CURDIR)/build.started.%s"\n\t@mkfifo "$(CURDIR)/build.sync.%s"\n\t@read -r _ < "$(CURDIR)/build.sync.%s"\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
+    "$PKG3" "$PKG3" "$PKG3" "$PKG3" > "${WORK3}/Makefile"
+printf '#!/bin/sh\necho v3\n' > "${WORK3}/mybin"
+_commit_at "$WORK3" v3
+git -C "$WORK3" push origin main &>/dev/null
+
+_run_update_with_signal INT 130
+_run_update_with_signal TERM 143
+
+# ══════════════════════════════════════════════════════════
+# Test 12 — dry-run reinstall leaves the database alone
+# ══════════════════════════════════════════════════════════
+
+printf '\n── Test 12: dry-run reinstall keeps dbdir ─────\n'
+
+PKG4="gitpkg-inttest4-${$}-${RANDOM}"
+REMOTE4="${TMP}/${PKG4}"
+WORK4="${TMP}/work4"
+
+git -c init.defaultBranch=main init --bare "$REMOTE4" &>/dev/null
+git clone "$REMOTE4" "$WORK4" &>/dev/null
+
+printf 'PREFIX = /usr\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
+    "$PKG4" > "${WORK4}/Makefile"
+printf '#!/bin/sh\necho pkg4\n' > "${WORK4}/mybin"
+chmod +x "${WORK4}/mybin"
+_commit_at "$WORK4" v1
+git -C "$WORK4" push origin main &>/dev/null
+
+if output=$(gitpkg install "file://${REMOTE4}" --nosig --skip-inspect --nodeps -y 2>&1); then
+    ok "PKG4 installed"
+else
+    fail "PKG4 install failed: $(echo "$output" | tail -1)"
+fi
+
+before=$(_db_fingerprint "/var/lib/gitpkg/${PKG4}")
+output=$(gitpkg install "file://${REMOTE4}" --nosig --skip-inspect --nodeps -n 2>&1)
+echo "$output" | grep -q "Would deploy" \
+    && ok "dry-run reinstall staged the package" \
+    || fail "dry-run reinstall did not stage: ${output}"
+after=$(_db_fingerprint "/var/lib/gitpkg/${PKG4}")
+[[ "$before" == "$after" ]] \
+    && ok "dry-run reinstall left dbdir unchanged" \
+    || fail "dry-run reinstall changed dbdir"
+out=$("/usr/bin/${PKG4}" 2>&1 || true)
+[[ "$out" == "pkg4" ]] \
+    && ok "dry-run reinstall left binary intact" \
+    || fail "dry-run reinstall changed binary: ${out}"
+
+# ══════════════════════════════════════════════════════════
+# Test 13 — packages without a commit file
+# ══════════════════════════════════════════════════════════
+
+printf '\n── Test 13: missing commit file ───────────────\n'
+
+NOCMT="gitpkg-inttest-nocommit-${$}-${RANDOM}"
+mkdir -p "/var/lib/gitpkg/${NOCMT}"
+printf 'usr/bin/%s\n' "$NOCMT" > "/var/lib/gitpkg/${NOCMT}/files"
+
+if output=$(gitpkg list 2>&1); then
+    ok "list works without commit file"
+else
+    fail "list failed without commit file"
+fi
+echo "$output" | grep -q "$NOCMT" \
+    && ok "list shows package without commit" \
+    || fail "list omitted package without commit"
+
+if output=$(gitpkg status 2>&1); then
+    ok "status works without commit file"
+else
+    fail "status failed without commit file"
+fi
+echo "$output" | grep -q "$NOCMT" \
+    && ok "status shows package without commit" \
+    || fail "status omitted package without commit"
+
+if output=$(gitpkg install "$NOCMT" --needed --nosig --skip-inspect --nodeps 2>&1); then
+    ok "install --needed works without commit file"
+else
+    fail "install --needed failed without commit file"
+fi
+echo "$output" | grep -qi "up to date" \
+    && ok "install --needed treats package as installed" \
+    || fail "install --needed did not report up to date: ${output}"
 
 # ══════════════════════════════════════════════════════════
 # Results

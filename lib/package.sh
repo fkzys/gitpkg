@@ -288,6 +288,9 @@ _stage_and_deploy() {
     local gitdir="${4:-${workdir}}"
     local dbdir="${DBDIR}/${name}"
 
+    local dbdir_existed=0
+    [[ -d "$dbdir" ]] && dbdir_existed=1
+
     STAGE_DIR=$(mktemp -d /tmp/gitpkg-stage.XXXXXX)
     BUILD_OVERLAY=$(mktemp -d /tmp/gitpkg-build.XXXXXX)
 
@@ -306,31 +309,41 @@ _stage_and_deploy() {
     rm -rf "$BUILD_OVERLAY"
     BUILD_OVERLAY=""
 
-    mkdir -p "$dbdir"
+    STAGE_FILELIST=$(mktemp /tmp/gitpkg-files.XXXXXX)
+    find "$STAGE_DIR" -not -type d -printf '%P\n' | tr -d '\r' | sort > "$STAGE_FILELIST"
 
-    find "$STAGE_DIR" -not -type d -printf '%P\n' | tr -d '\r' | sort > "${dbdir}/files.tmp"
-
-    if ! _validate_filelist "${dbdir}/files.tmp"; then
-        rm -f "${dbdir}/files.tmp"
-        rm -rf "$STAGE_DIR" "$dbdir"
+    if ! _validate_filelist "$STAGE_FILELIST"; then
+        rm -f "$STAGE_FILELIST"
+        STAGE_FILELIST=""
+        rm -rf "$STAGE_DIR"
         STAGE_DIR=""
+        if [[ "$dbdir_existed" -eq 0 ]]; then
+            rm -rf "$dbdir"
+        fi
         die "filelist contains dangerous paths — aborting"
     fi
 
-    if ! _validate_symlinks "$STAGE_DIR" "${dbdir}/files.tmp"; then
-        rm -f "${dbdir}/files.tmp"
-        rm -rf "$STAGE_DIR" "$dbdir"
+    if ! _validate_symlinks "$STAGE_DIR" "$STAGE_FILELIST"; then
+        rm -f "$STAGE_FILELIST"
+        STAGE_FILELIST=""
+        rm -rf "$STAGE_DIR"
         STAGE_DIR=""
+        if [[ "$dbdir_existed" -eq 0 ]]; then
+            rm -rf "$dbdir"
+        fi
         die "staged symlinks contain path traversal — aborting"
     fi
 
-    mv "${dbdir}/files.tmp" "${dbdir}/files"
-
     local file_count
-    file_count=$(wc -l < "${dbdir}/files")
+    file_count=$(wc -l < "$STAGE_FILELIST")
     if [[ "$file_count" -eq 0 ]]; then
-        rm -rf "$STAGE_DIR" "$dbdir"
+        rm -f "$STAGE_FILELIST"
+        STAGE_FILELIST=""
+        rm -rf "$STAGE_DIR"
         STAGE_DIR=""
+        if [[ "$dbdir_existed" -eq 0 ]]; then
+            rm -rf "$dbdir"
+        fi
         die "make install produced no files"
     fi
 
@@ -341,12 +354,6 @@ _stage_and_deploy() {
             [[ -z "$_bline" || "$_bline" == \#* ]] && continue
             _backup_files["${_bline#/}"]=1
         done < "${workdir}/backup"
-        cp "${workdir}/backup" "${dbdir}/backup"
-    fi
-
-    # Store depends file for reverse dependency checking on removal
-    if [[ -f "${workdir}/depends" ]]; then
-        cp "${workdir}/depends" "${dbdir}/depends"
     fi
 
     # ── Dry run ──
@@ -361,10 +368,38 @@ _stage_and_deploy() {
             else
                 printf '   /%s\n' "$f"
             fi
-        done < "${dbdir}/files"
-        rm -rf "$STAGE_DIR" "$dbdir"
+        done < "$STAGE_FILELIST"
+        rm -f "$STAGE_FILELIST"
+        STAGE_FILELIST=""
+        rm -rf "$STAGE_DIR"
         STAGE_DIR=""
+        if [[ "$dbdir_existed" -eq 0 ]]; then
+            rm -rf "$dbdir"
+        fi
         return 1
+    fi
+
+    mkdir -p "$dbdir"
+
+    OLD_FILES_SNAPSHOT=$(mktemp /tmp/gitpkg-old-files.XXXXXX)
+    OLD_BACKUP_SNAPSHOT=$(mktemp /tmp/gitpkg-old-backup.XXXXXX)
+    [[ -f "${dbdir}/files" ]] && cp -p "${dbdir}/files" "$OLD_FILES_SNAPSHOT"
+    [[ -f "${dbdir}/backup" ]] && cp -p "${dbdir}/backup" "$OLD_BACKUP_SNAPSHOT"
+
+    local _published
+    _published=$(mktemp "${dbdir}/files.XXXXXX")
+    install -m 644 "$STAGE_FILELIST" "$_published"
+    mv -f "$_published" "${dbdir}/files"
+
+    if [[ -f "${workdir}/backup" ]]; then
+        cp "${workdir}/backup" "${dbdir}/backup"
+    fi
+    if [[ -f "${workdir}/depends" ]]; then
+        cp "${workdir}/depends" "${dbdir}/depends"
+    fi
+
+    if [[ "$dbdir_existed" -eq 1 && -s "$OLD_FILES_SNAPSHOT" ]]; then
+        _remove_tracked "$name" "$OLD_FILES_SNAPSHOT" "$OLD_BACKUP_SNAPSHOT"
     fi
 
     # ── Deploy ──
@@ -442,6 +477,10 @@ _stage_and_deploy() {
 
     rm -rf "$STAGE_DIR"
     STAGE_DIR=""
+    rm -f "$STAGE_FILELIST" "$OLD_FILES_SNAPSHOT" "$OLD_BACKUP_SNAPSHOT"
+    STAGE_FILELIST=""
+    OLD_FILES_SNAPSHOT=""
+    OLD_BACKUP_SNAPSHOT=""
 
     git -C "$gitdir" rev-parse HEAD > "${dbdir}/commit"
 
@@ -454,8 +493,8 @@ _stage_and_deploy() {
 
 _remove_tracked() {
     local name="$1"
-    local filelist="${DBDIR}/${name}/files"
-    local backupfile="${DBDIR}/${name}/backup"
+    local filelist="${2:-${DBDIR}/${name}/files}"
+    local backupfile="${3:-${DBDIR}/${name}/backup}"
     [[ -f "$filelist" ]] || return 0
 
     # Load backup/preserve list

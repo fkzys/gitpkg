@@ -47,6 +47,10 @@ Creates a local bare git repo, clones it, and runs `gitpkg install`, `update`,
 - Real update to v3
 - Update after source cache deleted (re-clone from recorded URL)
 - Clean removal (binary + db entry deleted)
+- Failed build during update preserves the installed binary, file list, and commit
+- `SIGINT`/`SIGTERM` during build exit with 130/143 and preserve installed state
+- Dry-run reinstall leaves the database directory unchanged
+- Packages without a `commit` file work with `list`, `status`, and `install --needed`
 
 Requires: root, bubblewrap, git, make.
 Self-installs gitpkg from source tree if not already installed, cleans up on exit.
