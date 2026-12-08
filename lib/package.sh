@@ -381,10 +381,12 @@ _stage_and_deploy() {
 
     mkdir -p "$dbdir"
 
-    OLD_FILES_SNAPSHOT=$(mktemp /tmp/gitpkg-old-files.XXXXXX)
-    OLD_BACKUP_SNAPSHOT=$(mktemp /tmp/gitpkg-old-backup.XXXXXX)
-    [[ -f "${dbdir}/files" ]] && cp -p "${dbdir}/files" "$OLD_FILES_SNAPSHOT"
-    [[ -f "${dbdir}/backup" ]] && cp -p "${dbdir}/backup" "$OLD_BACKUP_SNAPSHOT"
+    if [[ "$dbdir_existed" -eq 1 ]]; then
+        OLD_FILES_SNAPSHOT=$(mktemp /tmp/gitpkg-old-files.XXXXXX)
+        OLD_BACKUP_SNAPSHOT=$(mktemp /tmp/gitpkg-old-backup.XXXXXX)
+        [[ -f "${dbdir}/files" ]] && cp -p "${dbdir}/files" "$OLD_FILES_SNAPSHOT"
+        [[ -f "${dbdir}/backup" ]] && cp -p "${dbdir}/backup" "$OLD_BACKUP_SNAPSHOT"
+    fi
 
     local _published
     _published=$(mktemp "${dbdir}/files.XXXXXX")
@@ -398,7 +400,7 @@ _stage_and_deploy() {
         cp "${workdir}/depends" "${dbdir}/depends"
     fi
 
-    if [[ "$dbdir_existed" -eq 1 && -s "$OLD_FILES_SNAPSHOT" ]]; then
+    if [[ "$dbdir_existed" -eq 1 ]]; then
         _remove_tracked "$name" "$OLD_FILES_SNAPSHOT" "$OLD_BACKUP_SNAPSHOT"
     fi
 

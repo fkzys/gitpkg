@@ -108,6 +108,7 @@ _wait_for_glob() {
     local deadline=$((SECONDS + 60))
     while (( SECONDS < deadline )); do
         compgen -G "$pattern" >/dev/null && return 0
+        sleep 0.1
     done
     return 1
 }
@@ -509,7 +510,7 @@ stored=$(tr -cd 'a-f0-9' < "/var/lib/gitpkg/${PKG3}/commit")
     || fail "failed build changed commit"
 
 # ══════════════════════════════════════════════════════════
-# Test 11 — SIGINT and SIGTERM during build
+# Test 11 — SIGINT, SIGTERM, and SIGHUP during build
 # ══════════════════════════════════════════════════════════
 
 printf '\n── Test 11: signals during build ──────────────\n'
@@ -522,6 +523,7 @@ git -C "$WORK3" push origin main &>/dev/null
 
 _run_update_with_signal INT 130
 _run_update_with_signal TERM 143
+_run_update_with_signal HUP 129
 
 # ══════════════════════════════════════════════════════════
 # Test 12 — dry-run reinstall leaves the database alone
