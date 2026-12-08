@@ -1,4 +1,5 @@
-# /etc/gitpkg/collections — collection repository names
+# /etc/gitpkg/collections
+# Collection repository names.
 # Each line is a repository name that exists under configured mirrors.
 # A collection repo contains multiple packages as subdirectories,
 # each with its own Makefile.

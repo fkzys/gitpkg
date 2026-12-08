@@ -1,4 +1,12 @@
-# /usr/lib/gitpkg/common.sh — constants, validation, locking, utility helpers
+# Constants, validation, locking, and utility helpers.
+#
+# Copyright (C) 2026 fkzys <fkzys@proton.me>
+#                    https://github.com/fkzys/gitpkg
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 readonly VERSION="0.9.1"
 readonly DBDIR="/var/lib/gitpkg"
@@ -16,7 +24,7 @@ readonly SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
 readonly SIGNERS_CONF="${CONFDIR}/signers.conf"
 readonly GITPKG_CONF="${CONFDIR}/gitpkg.conf"
 
-# Defaults (overridden by config, then by flags)
+# Defaults, overridden by config, then by flags
 CLONE_TIMEOUT=120
 FETCH_TIMEOUT=30
 STATUS_TIMEOUT=15
@@ -43,11 +51,9 @@ readonly -A EXPECTED_PERMS=(
     [/run]=755
 )
 
-# ── Output helpers ────────────────────────────────────────
-
+# Output helpers
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-# ── Dependency check ──────────────────────────────────────
 
 _check_deps() {
     local dep
@@ -55,8 +61,6 @@ _check_deps() {
         command -v "$dep" &>/dev/null || die "required dependency not found: ${dep}"
     done
 }
-
-# ── Locking ───────────────────────────────────────────────
 
 LOCK_ACQUIRED=0
 
@@ -69,8 +73,6 @@ acquire_lock() {
     fi
     LOCK_ACQUIRED=1
 }
-
-# ── Cleanup ───────────────────────────────────────────────
 
 STAGE_DIR=""
 BUILD_OVERLAY=""
@@ -94,8 +96,6 @@ cleanup() {
         LOCK_ACQUIRED=0
     fi
 }
-
-# ── Path validation ───────────────────────────────────────
 
 _validate_path() {
     local filepath="$1"
@@ -150,8 +150,7 @@ _validate_symlinks() {
     return "$bad"
 }
 
-# ── Internal helpers ──────────────────────────────────────
-
+# Internal helpers
 is_protected_dir() {
     local dir="$1" p
     for p in "${PROTECTED_DIRS[@]}"; do
@@ -180,8 +179,6 @@ _ensure_conf() {
         chmod 644 "$SIGNERS_CONF"
     fi
 }
-
-# ── Config loading ─────────────────────────────────────
 
 _load_config() {
     [[ -f "$GITPKG_CONF" ]] || return 0
@@ -225,7 +222,7 @@ _load_config() {
     done < "$GITPKG_CONF"
 }
 
-# ── Auto-initialization ───────────────────────────────────
+# Auto-initialization
 # Skipped when _GITPKG_NO_INIT is set (e.g. in test harnesses
 # that source common.sh only for constants and helpers).
 
@@ -250,8 +247,6 @@ _strip_escape_sequences() {
     sed 's/\x1b\[[0-9;]*[a-zA-Z]//g; s/\x1b\][^\x07]*\x07//g; s/\x1b[PX^_][^\x1b]*\x1b\\//g; s/\x1b.//g'
 }
 
-# ── URL helpers ───────────────────────────────────────────
-
 _is_url() {
     local str="$1"
     [[ "$str" =~ ^https?:// ]] || [[ "$str" =~ ^file:// ]] || [[ "$str" =~ ^ssh:// ]] || [[ "$str" =~ ^git@ ]] || [[ "$str" =~ ^git:// ]]
@@ -270,8 +265,6 @@ _name_from_url() {
     [[ -n "$name" ]] || die "unable to extract package name from URL: ${url}"
     printf '%s' "$name"
 }
-
-# ── System package manager detection ──────────────────────
 
 _is_system_managed() {
     local name="$1"

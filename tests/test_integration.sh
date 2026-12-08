@@ -3,17 +3,18 @@ set -uo pipefail
 # Note: no -e. Tests must continue running when assertions fail
 # so failures can be counted and reported.
 
-# ═══════════════════════════════════════════════════════════
-# gitpkg integration tests
-# ═══════════════════════════════════════════════════════════
-# Exercises the full lifecycle: install → update → remove.
+# Integration tests.
+# Exercises the full lifecycle of install, update and remove.
 # Catches variable-scope regressions such as the workdir/srcdir
-# bug in _update_standalone_package (line 494).
+# bug in _update_standalone_package.
 #
-# Requirements: root, bwrap, git, make
-# Usage:        sudo bash tests/test_integration.sh
-
-# ── Preflight ──────────────────────────────────────────────
+# Copyright (C) 2026 fkzys <fkzys@proton.me>
+#                    https://github.com/fkzys/gitpkg
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 [[ $EUID -eq 0 ]] || { echo "SKIP: requires root"; exit 0; }
 for dep in bwrap git make find sha256sum; do
@@ -28,12 +29,11 @@ fail() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Source library for shared constants; skip auto-init in test context
+# Source library for shared constant and skip auto-init in test context
 _GITPKG_NO_INIT=1
 source "${SCRIPT_DIR}/lib/common.sh"
 
-# ── Bootstrap gitpkg from source tree if not installed ─────
-
+# Bootstrap gitpkg from source tree if not installed
 _SELF_INSTALLED=0
 _STUB_INSTALLED=0
 
@@ -56,8 +56,7 @@ VERIFYLIB
     _SELF_INSTALLED=1
 fi
 
-# ── Test state ─────────────────────────────────────────────
-
+# Test state
 TMP=$(mktemp -d /tmp/gitpkg-inttest.XXXXXX)
 PKG="gitpkg-inttest-${$}-${RANDOM}"
 REMOTE="${TMP}/${PKG}"
@@ -86,8 +85,6 @@ printf '\n═══════════════════════�
 printf ' gitpkg integration tests\n'
 printf ' package: %s\n' "$PKG"
 printf '════════════════════════════════════════════════\n'
-
-# ── Helpers ────────────────────────────────────────────────
 
 _commit_at() {
     local dir="$1" msg="$2"
@@ -183,14 +180,12 @@ _run_update_with_signal() {
     _assert_pkg3_state "$sig"
 }
 
-# ── Create local bare remote + working clone ──────────────
-
+# Create local bare remote + working clone
 git -c init.defaultBranch=main init --bare "$REMOTE" &>/dev/null
 git clone "$REMOTE" "$WORK" &>/dev/null
 BRANCH=main
 
-# ── v1: Makefile + binary + depends ───────────────────────
-
+# v1: Makefile + binary + depends
 printf 'PREFIX = /usr\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
     "$PKG" > "${WORK}/Makefile"
 printf '#!/bin/sh\necho v1\n' > "${WORK}/mybin"
@@ -201,10 +196,8 @@ _commit "v1"
 git -C "$WORK" push origin "$BRANCH" &>/dev/null
 V1=$(git -C "$WORK" rev-parse HEAD)
 
-# ══════════════════════════════════════════════════════════
-# Simulate an installed v1 package
-# (mirrors what 'gitpkg install' leaves behind)
-# ══════════════════════════════════════════════════════════
+# Simulate an installed v1 package, mirroring what 'gitpkg install'
+# leaves behind
 
 printf '\n── Setup: simulating installed v1 ─────────────\n'
 
@@ -217,17 +210,13 @@ install -Dm755 "${WORK}/mybin" "/usr/bin/${PKG}"
 [[ -f "/usr/bin/${PKG}" ]]          && ok "v1 binary deployed" || fail "v1 binary missing"
 [[ "$("/usr/bin/${PKG}")" == "v1" ]] && ok "v1 outputs correctly" || fail "v1 output wrong"
 
-# ══════════════════════════════════════════════════════════
-# Test 1 — standalone update
-#
-# This is the primary regression test.  The bug was:
+# Primary regression test.  The bug was:
 #   [[ -f "${workdir}/backup" ]]   # workdir: unbound variable
 # Fixed to:
 #   [[ -f "${srcdir}/backup" ]]
 #
-# We push v2 with updated depends + a new backup file
-# and verify the update succeeds AND metadata is synced.
-# ══════════════════════════════════════════════════════════
+# Push v2 with updated depends and a new backup file, then verify
+# the update succeeds and metadata is synced.
 
 printf '\n── Test 1: standalone update ──────────────────\n'
 
@@ -257,7 +246,7 @@ else
     fail "binary missing after update"
 fi
 
-# Metadata sync (the exact code path that was broken)
+# Metadata sync is the exact code path that was broken
 [[ -f "/var/lib/gitpkg/${PKG}/depends" ]] \
     && ok "depends synced to dbdir" \
     || fail "depends NOT synced — workdir bug"
@@ -272,20 +261,12 @@ fi
     && ok "backup list synced to dbdir" \
     || fail "backup list NOT synced — workdir bug"
 
-# ══════════════════════════════════════════════════════════
-# Test 2 — update when already up to date
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 2: update (already up to date) ────────\n'
 
 output=$(gitpkg update "$PKG" --nosig --skip-inspect 2>&1)
 echo "$output" | grep -qi "up to date" \
     && ok "reports up to date" \
     || fail "expected 'up to date': ${output}"
-
-# ══════════════════════════════════════════════════════════
-# Test 3 — dry-run update (nothing should change)
-# ══════════════════════════════════════════════════════════
 
 printf '\n── Test 3: update --dry-run ───────────────────\n'
 
@@ -309,10 +290,6 @@ out=$("/usr/bin/${PKG}" 2>&1 || true)
     && ok "binary unchanged after dry-run" \
     || fail "dry-run modified binary: ${out}"
 
-# ══════════════════════════════════════════════════════════
-# Test 4 — real update to v3
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 4: real update to v3 ──────────────────\n'
 
 if gitpkg update "$PKG" --nosig --skip-inspect --nodeps &>/dev/null; then
@@ -327,10 +304,6 @@ if [[ -f "/usr/bin/${PKG}" ]]; then
 else
     fail "binary missing after v3 update"
 fi
-
-# ══════════════════════════════════════════════════════════
-# Test 5 — update with source cache missing (re-clone)
-# ══════════════════════════════════════════════════════════
 
 printf '\n── Test 5: update after srcdir deleted ────────\n'
 
@@ -356,10 +329,6 @@ else
     fail "binary missing after re-clone update"
 fi
 
-# ══════════════════════════════════════════════════════════
-# Test 6 — remove
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 6: remove ─────────────────────────────\n'
 
 if gitpkg remove "$PKG" -y --nodeps &>/dev/null; then
@@ -370,10 +339,6 @@ fi
 
 [[ ! -f "/usr/bin/${PKG}" ]]        && ok "binary removed"  || fail "binary still exists"
 [[ ! -d "/var/lib/gitpkg/${PKG}" ]] && ok "db entry removed" || fail "db entry remains"
-
-# ══════════════════════════════════════════════════════════
-# Test 7 — install via direct URL
-# ══════════════════════════════════════════════════════════
 
 printf '\n── Test 7: install via direct URL ──────────────\n'
 
@@ -408,10 +373,6 @@ out=$("/usr/bin/${PKG2}" 2>&1 || true)
 
 [[ -d "/var/lib/gitpkg/${PKG2}" ]] && ok "PKG2 dbdir exists" || fail "PKG2 dbdir missing"
 
-# ══════════════════════════════════════════════════════════
-# Test 8 — re-install by URL when already installed
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 8: reinstall by URL when already installed ─\n'
 
 output=$(gitpkg install "file://${REMOTE2}" --needed --nosig --skip-inspect --nodeps -y 2>&1)
@@ -428,13 +389,9 @@ echo "$output" | grep -qi "reinstalling" \
 out=$("/usr/bin/${PKG2}" 2>&1 || true)
 [[ "$out" == "url-installed" ]] && ok "PKG2 still outputs correctly" || fail "PKG2 output changed: ${out}"
 
-# ══════════════════════════════════════════════════════════
-# Test 9 — multi-remove
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 9: multi-remove ─────────────────────────\n'
 
-# Re-install PKG via URL (was removed in test 6) so we have two to remove
+# Re-install PKG via URL since test 6 removed it, so there are two to remove
 if output=$(gitpkg install "file://${REMOTE}" --nosig --skip-inspect --nodeps -y 2>&1); then
     ok "PKG re-installed for multi-remove test" || true
 else
@@ -455,10 +412,6 @@ fi
 [[ ! -f "/usr/bin/${PKG2}" ]] && ok "PKG2 binary removed" || fail "PKG2 binary still exists"
 [[ ! -d "/var/lib/gitpkg/${PKG}" ]]  && ok "PKG dbdir removed"  || fail "PKG dbdir still exists"
 [[ ! -d "/var/lib/gitpkg/${PKG2}" ]] && ok "PKG2 dbdir removed" || fail "PKG2 dbdir still exists"
-
-# ══════════════════════════════════════════════════════════
-# Test 10 — failed build keeps the installed version
-# ══════════════════════════════════════════════════════════
 
 printf '\n── Test 10: failed build preserves package ────\n'
 
@@ -509,10 +462,6 @@ stored=$(tr -cd 'a-f0-9' < "/var/lib/gitpkg/${PKG3}/commit")
     && ok "failed build kept commit" \
     || fail "failed build changed commit"
 
-# ══════════════════════════════════════════════════════════
-# Test 11 — SIGINT, SIGTERM, and SIGHUP during build
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 11: signals during build ──────────────\n'
 
 printf 'PREFIX = /usr\nbuild:\n\t@touch "$(CURDIR)/build.started.%s"\n\t@mkfifo "$(CURDIR)/build.sync.%s"\n\t@read -r _ < "$(CURDIR)/build.sync.%s"\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
@@ -524,10 +473,6 @@ git -C "$WORK3" push origin main &>/dev/null
 _run_update_with_signal INT 130
 _run_update_with_signal TERM 143
 _run_update_with_signal HUP 129
-
-# ══════════════════════════════════════════════════════════
-# Test 12 — dry-run reinstall leaves the database alone
-# ══════════════════════════════════════════════════════════
 
 printf '\n── Test 12: dry-run reinstall keeps dbdir ─────\n'
 
@@ -565,10 +510,6 @@ out=$("/usr/bin/${PKG4}" 2>&1 || true)
     && ok "dry-run reinstall left binary intact" \
     || fail "dry-run reinstall changed binary: ${out}"
 
-# ══════════════════════════════════════════════════════════
-# Test 13 — packages without a commit file
-# ══════════════════════════════════════════════════════════
-
 printf '\n── Test 13: missing commit file ───────────────\n'
 
 NOCMT="gitpkg-inttest-nocommit-${$}-${RANDOM}"
@@ -602,9 +543,7 @@ echo "$output" | grep -qi "up to date" \
     && ok "install --needed treats package as installed" \
     || fail "install --needed did not report up to date: ${output}"
 
-# ══════════════════════════════════════════════════════════
 # Results
-# ══════════════════════════════════════════════════════════
 
 printf '\n════════════════════════════════════════════════\n'
 printf ' Results: %d passed, %d failed\n' "$PASS" "$FAIL"

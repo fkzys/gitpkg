@@ -1,4 +1,12 @@
-# /usr/lib/gitpkg/package.sh — URL resolution, cloning, staging, deploy, verification
+# URL resolution, cloning, staging, deploy, and verification.
+#
+# Copyright (C) 2026 fkzys <fkzys@proton.me>
+#                    https://github.com/fkzys/gitpkg
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 # Clone result globals
 CLONE_SUCCESS_URL=""
@@ -7,8 +15,6 @@ CLONE_SUCCESS_URL=""
 _FOUND_COLLECTION=""
 _FOUND_WORKDIR=""
 _FOUND_GITDIR=""
-
-# ── Signature verification ─────────────────────────────
 
 _build_signers_file() {
     local combined
@@ -27,7 +33,7 @@ _verify_signature() {
     local combined
     combined=$(_build_signers_file)
 
-    # No keys configured — verification not active
+    # No keys configured; verification is inactive
     if [[ ! -s "$combined" ]]; then
         rm -f "$combined"
         return 0
@@ -57,8 +63,6 @@ _verify_signature() {
     return 1
 }
 
-# ── URL resolution ────────────────────────────────────────
-
 _resolve_urls() {
     local name="$1"
     local conf base
@@ -70,8 +74,6 @@ _resolve_urls() {
         done < "$conf"
     done | _dedup_urls
 }
-
-# ── Collection helpers ────────────────────────────────────
 
 _load_collections() {
     local -a result=()
@@ -170,8 +172,6 @@ _find_in_collections() {
     return 1
 }
 
-# ── Dependency checking ───────────────────────────────────
-
 _check_package_deps() {
     local workdir="$1"
     local depsfile="${workdir}/depends"
@@ -223,7 +223,7 @@ _check_reverse_deps() {
         pkg=$(basename "$d")
         [[ "$pkg" == "$name" ]] && continue
 
-        # Prefer dbdir copy (stored at install time)
+        # Prefer the dbdir copy stored at install time
         local depsfile="${d}depends"
         if [[ ! -f "$depsfile" ]]; then
             # Fallback: source tree for packages installed before this feature
@@ -249,8 +249,6 @@ _check_reverse_deps() {
     return 0
 }
 
-# ── Clone ─────────────────────────────────────────────────
-
 _clone() {
     local name="$1"; shift
     local -a urls=("$@")
@@ -271,17 +269,14 @@ _clone() {
     return 1
 }
 
-# ── Stage & Deploy ────────────────────────────────────────
-
-# $1 = name
-# $2 = dry_run (0|1)
-# $3 = workdir (optional — directory containing the Makefile; defaults to $SRCDIR/$name)
-# $4 = gitdir  (optional — git root for commit hash; defaults to workdir)
+# $2 = dry_run: 0 or 1
+# $3 = workdir: directory containing the Makefile, defaults to $SRCDIR/$name
+# $4 = gitdir: git root for the commit hash, defaults to workdir
 #
 # Returns:
 #   0 — deployed successfully
 #   1 — dry run completed, nothing deployed
-# On fatal errors (validation, empty filelist) calls die() and does not return.
+# Calls die() and does not return on fatal errors such as validation failure or an empty filelist.
 _stage_and_deploy() {
     local name="$1" dry_run="${2:-0}"
     local workdir="${3:-${SRCDIR}/${name}}"
@@ -347,7 +342,7 @@ _stage_and_deploy() {
         die "make install produced no files"
     fi
 
-    # ── Load backup list from package source ──
+    # Load backup list from package source
     local -A _backup_files=()
     if [[ -f "${workdir}/backup" ]]; then
         while IFS= read -r _bline; do
@@ -356,7 +351,6 @@ _stage_and_deploy() {
         done < "${workdir}/backup"
     fi
 
-    # ── Dry run ──
     if [[ "$dry_run" -eq 1 ]]; then
         printf '   Would deploy %d files:\n' "$file_count"
         while IFS= read -r f; do
@@ -404,7 +398,7 @@ _stage_and_deploy() {
         _remove_tracked "$name" "$OLD_FILES_SNAPSHOT" "$OLD_BACKUP_SNAPSHOT"
     fi
 
-    # ── Deploy ──
+    # Deploy
     local _bkp_chk_tmp="${dbdir}/backup_checksums.tmp"
     : > "$_bkp_chk_tmp"
 
@@ -414,7 +408,6 @@ _stage_and_deploy() {
         local dest="/${f}"
         local staged="${STAGE_DIR}/${f}"
 
-        # ── Backup file handling ──
         if [[ -n "${_backup_files[$f]:-}" && -f "$staged" && ! -L "$staged" ]]; then
             local _staged_hash
             _staged_hash=$(sha256sum "$staged" | awk '{print $1}')
@@ -425,7 +418,6 @@ _stage_and_deploy() {
                 local _sys_hash
                 _sys_hash=$(sha256sum "$dest" | awk '{print $1}')
 
-                # System file identical to new version — skip
                 if [[ "$_sys_hash" == "$_staged_hash" ]]; then
                     continue
                 fi
@@ -438,13 +430,12 @@ _stage_and_deploy() {
                 fi
 
                 if [[ -n "$_old_pkg_hash" && "$_sys_hash" == "$_old_pkg_hash" ]]; then
-                    # User didn't modify — safe to overwrite with new version
+                    # User didn't modify it; safe to overwrite with the new version
                     local destdir; destdir=$(dirname "$dest")
                     [[ -d "$destdir" ]] || install -d -m755 "$destdir"
                     local mode; mode=$(stat -c '%a' "$staged")
                     install -m "$mode" "$staged" "$dest"
                 else
-                    # User modified — save new version as .gitpkg.new
                     local destdir; destdir=$(dirname "$dest")
                     [[ -d "$destdir" ]] || install -d -m755 "$destdir"
                     local mode; mode=$(stat -c '%a' "$staged")
@@ -454,10 +445,10 @@ _stage_and_deploy() {
                 fi
                 continue
             fi
-            # File doesn't exist on system — fall through to normal install
+            # File is absent on the system, so fall through to normal install
         fi
 
-        # ── Normal deploy ──
+        # Normal deploy
         local destdir; destdir=$(dirname "$dest")
         [[ -d "$destdir" ]] || install -d -m755 "$destdir"
 
@@ -491,15 +482,12 @@ _stage_and_deploy() {
     _verify_permissions 0 || true
 }
 
-# ── Remove tracked files ─────────────────────────────────
-
 _remove_tracked() {
     local name="$1"
     local filelist="${2:-${DBDIR}/${name}/files}"
     local backupfile="${3:-${DBDIR}/${name}/backup}"
     [[ -f "$filelist" ]] || return 0
 
-    # Load backup/preserve list
     local -A _preserve=()
     if [[ -f "$backupfile" ]]; then
         while IFS= read -r _line; do
@@ -544,8 +532,6 @@ _remove_tracked() {
         printf '   Preserved %d backup file(s) — remove manually if needed\n' "$preserved"
     fi
 }
-
-# ── Checksums & integrity ─────────────────────────────────
 
 _record_checksums() {
     local dbdir="$1"
@@ -615,8 +601,6 @@ _verify_package() {
     return "$bad"
 }
 
-# ── Verify permissions ────────────────────────────────────
-
 _verify_permissions() {
     local fix="${1:-0}"
     local bad=0
@@ -661,8 +645,6 @@ _verify_permissions() {
     fi
     return 0
 }
-
-# ── Inspect Makefile ──────────────────────────────────────
 
 _show_makefile() {
     local makefile="$1"

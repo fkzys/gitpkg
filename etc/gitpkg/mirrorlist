@@ -1,4 +1,5 @@
-# /etc/gitpkg/mirrorlist — default package sources
+# /etc/gitpkg/mirrorlist
+# Default package sources.
 # Each line is a base URL (user/org level)
 # Package clone URL = base_url/package_name
 # For custom sources use: gitpkg repo-add <base_url>

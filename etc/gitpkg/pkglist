@@ -1,4 +1,5 @@
-# /etc/gitpkg/pkglist — known packages
+# /etc/gitpkg/pkglist
+# Known packages.
 # Format: name|description
 # Used by 'gitpkg search' and tab-completion
 # Package names must match repository names under configured mirrors
