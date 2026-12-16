@@ -27,13 +27,9 @@ section "readonly paths"
 
 out=$(
     PROJECT_ROOT="$PROJECT_ROOT" bash -uc '
+        source "$PROJECT_ROOT/tests/bootstrap.sh"
+        gitpkg_define_verify_lib "$PROJECT_ROOT"
         unset _GITPKG_NO_INIT
-        verify-lib() {
-            case "$1" in
-                /usr/lib/gitpkg/*) printf "%s/lib/%s\n" "$PROJECT_ROOT" "${1##*/}" ;;
-                *) return 1 ;;
-            esac
-        }
         source "$PROJECT_ROOT/gitpkg"
         declare -p DBDIR SYSROOT
     ' 2>/dev/null

@@ -9,7 +9,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 readonly VERSION="0.9.1"
-# Tests set _GITPKG_NO_INIT to override these paths and SYSROOT.
+# Tests set _GITPKG_NO_INIT when sourcing to override these paths and SYSROOT.
 DBDIR="/var/lib/gitpkg"
 SRCDIR="/var/cache/gitpkg"
 COLLECTIONSDIR="${SRCDIR}/_collections"
@@ -28,7 +28,7 @@ GITPKG_CONF="${CONFDIR}/gitpkg.conf"
 # Test-only path prefix; symlinked parents under SYSROOT are not confined.
 SYSROOT=""
 
-if [[ -z "${_GITPKG_NO_INIT:-}" ]]; then
+if [[ ${_GITPKG_SOURCED:-0} -ne 1 || -z "${_GITPKG_NO_INIT:-}" ]]; then
     readonly DBDIR SRCDIR COLLECTIONSDIR LOCK_DIR LOCK_FILE CONFDIR \
         REPOS_CONF MIRRORLIST PKGLIST COLLECTIONS_CONF COLLECTIONS_LIST \
         SIGNERS_DEFAULT SIGNERS_CONF GITPKG_CONF SYSROOT
@@ -65,8 +65,7 @@ readonly -A EXPECTED_PERMS=(
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 require_root() {
-    # SYSROOT is test-only; redirecting writes into the test tree removes the need for root.
-    [[ $EUID -eq 0 || -n "${SYSROOT:-}" ]] || die "must run as root"
+    [[ $EUID -eq 0 ]] || die "must run as root"
 }
 
 
@@ -252,7 +251,7 @@ _init_runtime() {
 # Auto-initialization
 # _GITPKG_NO_INIT skips traps and config loading when sourced by tests.
 
-if [[ -z "${_GITPKG_NO_INIT:-}" ]]; then
+if [[ ${_GITPKG_SOURCED:-0} -ne 1 || -z "${_GITPKG_NO_INIT:-}" ]]; then
     _init_runtime
 fi
 

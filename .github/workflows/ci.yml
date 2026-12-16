@@ -42,7 +42,16 @@ jobs:
           ref: 5b2a3b724dc7ad2853928c37a6fcc68f99059e3c
           path: .fkzys-tools
           persist-credentials: false
+      - name: Install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Allow unprivileged user namespaces
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Run tests with coverage
+        env:
+          GITPKG_REQUIRE_REAL_BWRAP: 1
         run: bash .fkzys-tools/bin/bash-coverage -p . --min-coverage 80 --badge bash-coverage.json
       - uses: actions/upload-artifact@v4
         with:

@@ -310,20 +310,28 @@ REAL_HOME="${TMPDIR_TEST}/real-home"
 OUTSIDE_FILE="${TMPDIR_TEST}/outside-secret"
 mkdir -p "$REAL_WORK" "$REAL_DEST" "${REAL_HOME}/.cache"
 printf 'secret\n' > "$OUTSIDE_FILE"
-cat > "${REAL_WORK}/Makefile" <<'MK'
+cat > "${REAL_WORK}/Makefile" <<MK
+OUTSIDE_FILE := ${OUTSIDE_FILE}
 real:
-	@printf 'installed\n' > "$(DESTDIR)/stamp"
-	@if [ -e "OUTSIDE_FILE" ]; then echo visible; else echo hidden; fi > "$(DESTDIR)/outside"
-	@printf '%s\n' "$${REAL_SECRET_VAR:-unset}" > "$(DESTDIR)/env"
-	@if awk '$$2 == "/usr" && $$4 ~ /^ro/ { found=1 } END { exit !found }' /proc/mounts; then echo read-only; else echo writable; fi > "$(DESTDIR)/usr-mount"
+	@printf 'installed\n' > "\$(DESTDIR)/stamp"
+	@if [ -e "\$(OUTSIDE_FILE)" ]; then echo visible; else echo hidden; fi > "\$(DESTDIR)/outside"
+	@printf '%s\n' "\$\${REAL_SECRET_VAR:-unset}" > "\$(DESTDIR)/env"
+	@if awk '\$\$2 == "/usr" && \$\$4 ~ /^ro/ { found=1 } END { exit !found }' /proc/mounts; then echo read-only; else echo writable; fi > "\$(DESTDIR)/usr-mount"
 MK
-sed -i "s|OUTSIDE_FILE|${OUTSIDE_FILE}|" "${REAL_WORK}/Makefile"
+
+_skip_or_fail() {
+    if [[ -n "${GITPKG_REQUIRE_REAL_BWRAP:-}" ]]; then
+        fail "$1"
+    else
+        skip "$1"
+    fi
+}
 
 REAL_BWRAP=$(PATH="$ORIG_PATH" command -v bwrap || true)
 if [[ -z "$REAL_BWRAP" ]]; then
-    skip "real bwrap not installed"
+    _skip_or_fail "real bwrap not installed"
 elif ! "$REAL_BWRAP" --ro-bind / / --dev /dev --proc /proc -- true &>/dev/null; then
-    skip "real bwrap cannot create namespaces"
+    _skip_or_fail "real bwrap cannot create namespaces"
 else
     (
         PATH="$ORIG_PATH"
@@ -337,7 +345,7 @@ else
     [[ "$(cat "${REAL_DEST}/stamp" 2>/dev/null)" == "installed" ]] \
         && ok "real bwrap writes DESTDIR" || fail "real bwrap DESTDIR output missing"
     [[ "$(cat "${REAL_DEST}/outside" 2>/dev/null)" == "hidden" ]] \
-        && ok "real bwrap hides host paths" || fail "real bwrap exposed host path"
+        && ok "real bwrap hides host /tmp paths" || fail "real bwrap exposed host /tmp path"
     [[ "$(cat "${REAL_DEST}/env" 2>/dev/null)" == "unset" ]] \
         && ok "real bwrap clears host environment" || fail "real bwrap leaked environment"
     [[ "$(cat "${REAL_DEST}/usr-mount" 2>/dev/null)" == "read-only" ]] \

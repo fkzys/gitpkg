@@ -70,6 +70,7 @@ source "$GITPKG_TEST_ROOT/tests/bootstrap.sh"
 gitpkg_test_bootstrap "$GITPKG_TEST_ROOT"
 gitpkg_set_test_paths "$GITPKG_TEST_STATE"
 SYSROOT="$GITPKG_TEST_SYSROOT"
+require_root() { :; }
 _init_runtime
 main "$@"
 WRAPPER

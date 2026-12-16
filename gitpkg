@@ -12,6 +12,9 @@
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -euo pipefail
     export GIT_TERMINAL_PROMPT=0
+    _GITPKG_SOURCED=0
+else
+    _GITPKG_SOURCED=1
 fi
 
 readonly LIBDIR="/usr/lib/gitpkg"
