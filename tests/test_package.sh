@@ -12,34 +12,6 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
-git_commit() {
-    local dir="$1" msg="$2"
-    git -C "$dir" add -A &>/dev/null
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
-        git -C "$dir" commit -q -m "$msg" &>/dev/null
-}
-
-init_repo() {
-    local dir="$1"
-    mkdir -p "$dir"
-    git -c init.defaultBranch=main init -q "$dir"
-    git -C "$dir" config user.name test
-    git -C "$dir" config user.email test@test
-    printf 'PREFIX = /usr\ninstall:\n\t@true\n' > "${dir}/Makefile"
-    git_commit "$dir" initial
-}
-
-mk_sysroot() {
-    local root="$1"
-    mkdir -p "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
-        "$root/etc" "$root/var" "$root/tmp" "$root/run"
-    chmod 755 "$root/usr" "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
-        "$root/etc" "$root/var" "$root/run"
-    chmod 1777 "$root/tmp"
-    chmod 555 "$root"
-}
-
 section "_build_signers_file"
 
 setup_paths

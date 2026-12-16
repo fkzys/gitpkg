@@ -302,6 +302,48 @@ unset BWRAP_LOG MAKEFLAGS
 HOME="$SAVED_HOME"
 export HOME
 
+section "real bwrap sandbox"
+
+REAL_WORK="${TMPDIR_TEST}/real-work"
+REAL_DEST="${TMPDIR_TEST}/real-dest"
+REAL_HOME="${TMPDIR_TEST}/real-home"
+OUTSIDE_FILE="${TMPDIR_TEST}/outside-secret"
+mkdir -p "$REAL_WORK" "$REAL_DEST" "${REAL_HOME}/.cache"
+printf 'secret\n' > "$OUTSIDE_FILE"
+cat > "${REAL_WORK}/Makefile" <<'MK'
+real:
+	@printf 'installed\n' > "$(DESTDIR)/stamp"
+	@if [ -e "OUTSIDE_FILE" ]; then echo visible; else echo hidden; fi > "$(DESTDIR)/outside"
+	@printf '%s\n' "$${REAL_SECRET_VAR:-unset}" > "$(DESTDIR)/env"
+	@if awk '$$2 == "/usr" && $$4 ~ /^ro/ { found=1 } END { exit !found }' /proc/mounts; then echo read-only; else echo writable; fi > "$(DESTDIR)/usr-mount"
+MK
+sed -i "s|OUTSIDE_FILE|${OUTSIDE_FILE}|" "${REAL_WORK}/Makefile"
+
+REAL_BWRAP=$(PATH="$ORIG_PATH" command -v bwrap || true)
+if [[ -z "$REAL_BWRAP" ]]; then
+    skip "real bwrap not installed"
+elif ! "$REAL_BWRAP" --ro-bind / / --dev /dev --proc /proc -- true &>/dev/null; then
+    skip "real bwrap cannot create namespaces"
+else
+    (
+        PATH="$ORIG_PATH"
+        HOME="$REAL_HOME"
+        REAL_SECRET_VAR=leaked
+        export PATH HOME REAL_SECRET_VAR
+        _sandboxed_make real "$REAL_WORK" "$REAL_DEST"
+    )
+    rc=$?
+    [[ $rc -eq 0 ]] && ok "real bwrap runs make target" || fail "real bwrap make failed rc=$rc"
+    [[ "$(cat "${REAL_DEST}/stamp" 2>/dev/null)" == "installed" ]] \
+        && ok "real bwrap writes DESTDIR" || fail "real bwrap DESTDIR output missing"
+    [[ "$(cat "${REAL_DEST}/outside" 2>/dev/null)" == "hidden" ]] \
+        && ok "real bwrap hides host paths" || fail "real bwrap exposed host path"
+    [[ "$(cat "${REAL_DEST}/env" 2>/dev/null)" == "unset" ]] \
+        && ok "real bwrap clears host environment" || fail "real bwrap leaked environment"
+    [[ "$(cat "${REAL_DEST}/usr-mount" 2>/dev/null)" == "read-only" ]] \
+        && ok "real bwrap mounts /usr read-only" || fail "real bwrap /usr not read-only"
+fi
+
 section "_is_url"
 
 _is_url "https://github.com/user/repo"         && ok "https URL detected"    || fail "https URL not detected"

@@ -23,30 +23,21 @@ set -uo pipefail
 
 PASS=0
 FAIL=0
+SKIP=0
 TESTS=0
 
 ok()   { PASS=$((PASS + 1)); TESTS=$((TESTS + 1)); echo "  ✓ $1"; }
 fail() { FAIL=$((FAIL + 1)); TESTS=$((TESTS + 1)); echo "  ✗ $1"; }
+skip() { SKIP=$((SKIP + 1)); TESTS=$((TESTS + 1)); echo "  ⊘ $1"; }
 
 section() { echo ""; echo "── $1 ──"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Source the real entry point and libraries with auto-init disabled.
-_GITPKG_NO_INIT=1
-verify-lib() {
-    case "$1" in
-        /usr/lib/gitpkg/*)
-            printf '%s/lib/%s\n' "$PROJECT_ROOT" "${1##*/}"
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-# shellcheck source=../gitpkg
-source "${PROJECT_ROOT}/gitpkg"
+# shellcheck source=./bootstrap.sh
+source "${SCRIPT_DIR}/bootstrap.sh"
+gitpkg_test_bootstrap "$PROJECT_ROOT"
 
 TMPDIR_TEST=$(mktemp -d)
 trap 'chmod -R u+rwX "$TMPDIR_TEST" 2>/dev/null; rm -rf "$TMPDIR_TEST"' EXIT
@@ -54,20 +45,7 @@ trap 'chmod -R u+rwX "$TMPDIR_TEST" 2>/dev/null; rm -rf "$TMPDIR_TEST"' EXIT
 setup_paths() {
     chmod -R u+rwX "${TMPDIR_TEST}/root" 2>/dev/null
     rm -rf "${TMPDIR_TEST}/var" "${TMPDIR_TEST}/run" "${TMPDIR_TEST}/etc" "${TMPDIR_TEST}/root"
-    DBDIR="${TMPDIR_TEST}/var/lib/gitpkg"
-    SRCDIR="${TMPDIR_TEST}/var/cache/gitpkg"
-    COLLECTIONSDIR="${SRCDIR}/_collections"
-    LOCK_DIR="${TMPDIR_TEST}/run/gitpkg"
-    LOCK_FILE="${LOCK_DIR}/gitpkg.lock"
-    CONFDIR="${TMPDIR_TEST}/etc/gitpkg"
-    REPOS_CONF="${CONFDIR}/repos.conf"
-    MIRRORLIST="${CONFDIR}/mirrorlist"
-    PKGLIST="${CONFDIR}/pkglist"
-    COLLECTIONS_CONF="${CONFDIR}/collections.conf"
-    COLLECTIONS_LIST="${CONFDIR}/collections"
-    SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
-    SIGNERS_CONF="${CONFDIR}/signers.conf"
-    GITPKG_CONF="${CONFDIR}/gitpkg.conf"
+    gitpkg_set_test_paths "$TMPDIR_TEST"
     SYSROOT=""
     mkdir -p "$DBDIR" "$SRCDIR" "$LOCK_DIR" "$CONFDIR"
 }
@@ -100,11 +78,44 @@ ENDSCRIPT
     chmod +x "${dir}/${name}"
 }
 
+git_commit() {
+    local dir="$1" msg="$2"
+    git -C "$dir" add -A &>/dev/null
+    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
+        git -C "$dir" commit -q -m "$msg" &>/dev/null
+}
+
+init_git() {
+    local dir="$1"
+    mkdir -p "$dir"
+    git -c init.defaultBranch=main init -q "$dir"
+    git -C "$dir" config user.name test
+    git -C "$dir" config user.email test@test
+}
+
+init_repo() {
+    local dir="$1"
+    init_git "$dir"
+    printf 'PREFIX = /usr\ninstall:\n\t@true\n' > "${dir}/Makefile"
+    git_commit "$dir" initial
+}
+
+mk_sysroot() {
+    local root="$1"
+    mkdir -p "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
+        "$root/etc" "$root/var" "$root/tmp" "$root/run"
+    chmod 755 "$root/usr" "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
+        "$root/etc" "$root/var" "$root/run"
+    chmod 1777 "$root/tmp"
+    chmod 555 "$root"
+}
+
 summary() {
     local name="${0##*/}"
     echo ""
     echo "════════════════════════════════════"
-    echo " ${name}: ${PASS} passed, ${FAIL} failed (total: ${TESTS})"
+    echo " ${name}: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped (total: ${TESTS})"
     echo "════════════════════════════════════"
     [[ $FAIL -ne 0 ]] && exit 1
     exit 0

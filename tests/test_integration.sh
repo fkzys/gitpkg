@@ -31,22 +31,12 @@ fail() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# shellcheck source=./paths.sh
+source "${SCRIPT_DIR}/tests/paths.sh"
+
 TMP=$(mktemp -d /tmp/gitpkg-inttest.XXXXXX)
 SYSROOT="${TMP}/root"
-DBDIR="${TMP}/state/lib"
-SRCDIR="${TMP}/state/cache"
-COLLECTIONSDIR="${SRCDIR}/_collections"
-LOCK_DIR="${TMP}/state/run"
-LOCK_FILE="${LOCK_DIR}/gitpkg.lock"
-CONFDIR="${TMP}/state/etc"
-REPOS_CONF="${CONFDIR}/repos.conf"
-MIRRORLIST="${CONFDIR}/mirrorlist"
-PKGLIST="${CONFDIR}/pkglist"
-COLLECTIONS_CONF="${CONFDIR}/collections.conf"
-COLLECTIONS_LIST="${CONFDIR}/collections"
-SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
-SIGNERS_CONF="${CONFDIR}/signers.conf"
-GITPKG_CONF="${CONFDIR}/gitpkg.conf"
+gitpkg_set_test_paths "${TMP}/state"
 
 MOCK_BIN="${TMP}/mock-bin"
 WRAPPER_BIN="${TMP}/bin"
@@ -66,21 +56,8 @@ cleanup() {
 trap cleanup EXIT
 
 export GITPKG_TEST_ROOT="$SCRIPT_DIR"
+export GITPKG_TEST_STATE="${TMP}/state"
 export GITPKG_TEST_SYSROOT="$SYSROOT"
-export GITPKG_TEST_DBDIR="$DBDIR"
-export GITPKG_TEST_SRCDIR="$SRCDIR"
-export GITPKG_TEST_COLLECTIONSDIR="$COLLECTIONSDIR"
-export GITPKG_TEST_LOCK_DIR="$LOCK_DIR"
-export GITPKG_TEST_LOCK_FILE="$LOCK_FILE"
-export GITPKG_TEST_CONFDIR="$CONFDIR"
-export GITPKG_TEST_REPOS_CONF="$REPOS_CONF"
-export GITPKG_TEST_MIRRORLIST="$MIRRORLIST"
-export GITPKG_TEST_PKGLIST="$PKGLIST"
-export GITPKG_TEST_COLLECTIONS_CONF="$COLLECTIONS_CONF"
-export GITPKG_TEST_COLLECTIONS_LIST="$COLLECTIONS_LIST"
-export GITPKG_TEST_SIGNERS_DEFAULT="$SIGNERS_DEFAULT"
-export GITPKG_TEST_SIGNERS_CONF="$SIGNERS_CONF"
-export GITPKG_TEST_GITPKG_CONF="$GITPKG_CONF"
 
 cp "${SCRIPT_DIR}/tests/mock-bwrap.sh" "${MOCK_BIN}/bwrap"
 chmod +x "${MOCK_BIN}/bwrap"
@@ -89,36 +66,11 @@ cat > "${WRAPPER_BIN}/gitpkg" <<'WRAPPER'
 #!/bin/bash
 set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-_GITPKG_NO_INIT=1
-verify-lib() {
-    case "$1" in
-        /usr/lib/gitpkg/*)
-            printf '%s/lib/%s\n' "$GITPKG_TEST_ROOT" "${1##*/}"
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-source "$GITPKG_TEST_ROOT/gitpkg"
-require_root() { :; }
+source "$GITPKG_TEST_ROOT/tests/bootstrap.sh"
+gitpkg_test_bootstrap "$GITPKG_TEST_ROOT"
+gitpkg_set_test_paths "$GITPKG_TEST_STATE"
 SYSROOT="$GITPKG_TEST_SYSROOT"
-DBDIR="$GITPKG_TEST_DBDIR"
-SRCDIR="$GITPKG_TEST_SRCDIR"
-COLLECTIONSDIR="$GITPKG_TEST_COLLECTIONSDIR"
-LOCK_DIR="$GITPKG_TEST_LOCK_DIR"
-LOCK_FILE="$GITPKG_TEST_LOCK_FILE"
-CONFDIR="$GITPKG_TEST_CONFDIR"
-REPOS_CONF="$GITPKG_TEST_REPOS_CONF"
-MIRRORLIST="$GITPKG_TEST_MIRRORLIST"
-PKGLIST="$GITPKG_TEST_PKGLIST"
-COLLECTIONS_CONF="$GITPKG_TEST_COLLECTIONS_CONF"
-COLLECTIONS_LIST="$GITPKG_TEST_COLLECTIONS_LIST"
-SIGNERS_DEFAULT="$GITPKG_TEST_SIGNERS_DEFAULT"
-SIGNERS_CONF="$GITPKG_TEST_SIGNERS_CONF"
-GITPKG_CONF="$GITPKG_TEST_GITPKG_CONF"
-_install_traps
-_load_config
+_init_runtime
 main "$@"
 WRAPPER
 chmod +x "${WRAPPER_BIN}/gitpkg"

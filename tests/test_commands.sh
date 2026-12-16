@@ -14,32 +14,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 require_root() { :; }
 
-git_commit() {
-    local dir="$1" msg="$2"
-    git -C "$dir" add -A &>/dev/null
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test \
-        git -C "$dir" commit -q -m "$msg" &>/dev/null
-}
-
-init_git() {
-    local dir="$1"
-    mkdir -p "$dir"
-    git -c init.defaultBranch=main init -q "$dir"
-    git -C "$dir" config user.name test
-    git -C "$dir" config user.email test@test
-}
-
-mk_sysroot() {
-    local root="$1"
-    mkdir -p "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
-        "$root/etc" "$root/var" "$root/tmp" "$root/run"
-    chmod 755 "$root/usr" "$root/usr/bin" "$root/usr/lib" "$root/usr/share" \
-        "$root/etc" "$root/var" "$root/run"
-    chmod 1777 "$root/tmp"
-    chmod 555 "$root"
-}
-
 make_pkg_work() {
     local dir="$1" name="$2" ver="$3"
     init_git "$dir"
@@ -158,10 +132,14 @@ grep -qx 'https://a.example' "$REPOS_CONF" && fail "repo still present" || ok "r
 ( cmd_repo_del "https://b.example" ) &>/dev/null
 [[ ! -s "$REPOS_CONF" ]] && ok "removing last repo empties file" || fail "repos.conf not empty: $(cat "$REPOS_CONF")"
 
-chmod 000 "$REPOS_CONF"
-out=$( cmd_repo_list 2>&1 )
-chmod 644 "$REPOS_CONF"
-[[ "$out" == *"is not readable"* ]] && ok "unreadable repo config warned" || fail "missing unreadable warning: $out"
+if [[ $EUID -eq 0 ]]; then
+    skip "unreadable repo config check requires non-root"
+else
+    chmod 000 "$REPOS_CONF"
+    out=$( cmd_repo_list 2>&1 )
+    chmod 644 "$REPOS_CONF"
+    [[ "$out" == *"is not readable"* ]] && ok "unreadable repo config warned" || fail "missing unreadable warning: $out"
+fi
 
 section "collection commands"
 
@@ -226,11 +204,15 @@ grep -qx 'coll-a' "$COLLECTIONS_CONF" && fail "collection still in conf" || ok "
 [[ ! -s "$COLLECTIONS_CONF" ]] && ok "removing last collection empties file" || fail "collections.conf not empty"
 
 printf 'coll-user\n' >> "$COLLECTIONS_CONF"
-chmod 000 "$COLLECTIONS_LIST"
-out=$( cmd_collection_list 2>&1 )
-chmod 644 "$COLLECTIONS_LIST"
-[[ "$out" == *"coll-user"* && "$out" != *"default-coll"* ]] \
-    && ok "unreadable default collection list skipped" || fail "unreadable list handling: $out"
+if [[ $EUID -eq 0 ]]; then
+    skip "unreadable collection list check requires non-root"
+else
+    chmod 000 "$COLLECTIONS_LIST"
+    out=$( cmd_collection_list 2>&1 )
+    chmod 644 "$COLLECTIONS_LIST"
+    [[ "$out" == *"coll-user"* && "$out" != *"default-coll"* ]] \
+        && ok "unreadable default collection list skipped" || fail "unreadable list handling: $out"
+fi
 
 section "signer commands"
 
@@ -422,11 +404,15 @@ printf 'PREFIX = /usr\n# source-marker\n' > "${SRCDIR}/srconly/Makefile"
 out=$( cmd_inspect srconly 2>&1 )
 echo "$out" | grep -q 'source-marker' && ok "inspect reads source cache Makefile" || fail "source inspect: $out"
 
-chmod 000 "${SRCDIR}/srconly/Makefile"
-out=$( ( cmd_inspect srconly ) 2>&1 )
-rc=$?
-chmod 644 "${SRCDIR}/srconly/Makefile"
-[[ $rc -ne 0 && "$out" == *"is not readable"* ]] && ok "unreadable Makefile rejected" || fail "unreadable accepted: $out"
+if [[ $EUID -eq 0 ]]; then
+    skip "unreadable Makefile check requires non-root"
+else
+    chmod 000 "${SRCDIR}/srconly/Makefile"
+    out=$( ( cmd_inspect srconly ) 2>&1 )
+    rc=$?
+    chmod 644 "${SRCDIR}/srconly/Makefile"
+    [[ $rc -ne 0 && "$out" == *"is not readable"* ]] && ok "unreadable Makefile rejected" || fail "unreadable accepted: $out"
+fi
 
 mkdir -p "${COLLECTIONSDIR}/coll/cachedpkg" "${COLLECTIONSDIR}/coll/.git"
 printf 'PREFIX = /usr\n# cached-marker\n' > "${COLLECTIONSDIR}/coll/cachedpkg/Makefile"

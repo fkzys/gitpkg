@@ -23,6 +23,24 @@ else
     [[ "$out" == *"must run as root"* ]] && ok "root error message" || fail "wrong error: $out"
 fi
 
+section "readonly paths"
+
+out=$(
+    PROJECT_ROOT="$PROJECT_ROOT" bash -uc '
+        unset _GITPKG_NO_INIT
+        verify-lib() {
+            case "$1" in
+                /usr/lib/gitpkg/*) printf "%s/lib/%s\n" "$PROJECT_ROOT" "${1##*/}" ;;
+                *) return 1 ;;
+            esac
+        }
+        source "$PROJECT_ROOT/gitpkg"
+        declare -p DBDIR SYSROOT
+    ' 2>/dev/null
+)
+[[ "$out" == *"declare -r DBDIR="* ]] && ok "DBDIR is readonly" || fail "DBDIR mutable: $out"
+[[ "$out" == *"declare -r SYSROOT="* ]] && ok "SYSROOT is readonly" || fail "SYSROOT mutable: $out"
+
 section "_check_deps"
 
 out=$( ( PATH="$MOCK_BIN/empty" _check_deps ) 2>&1 )
@@ -97,7 +115,12 @@ out=$( ( CLONE_TIMEOUT=99; _load_config; printf '%s' "$CLONE_TIMEOUT" ) 2>&1 )
 [[ "$out" == "99" ]] && ok "missing config leaves defaults" || fail "missing config changed value: $out"
 
 printf 'CLONE_TIMEOUT=11\n' > "$GITPKG_CONF"
-out=$( ( CLONE_TIMEOUT=99; _load_config; printf 'CT=%s\n' "$CLONE_TIMEOUT" ) 2>&1 )
+mkdir -p "${MOCK_BIN}/userstat"
+make_mock_in "${MOCK_BIN}/userstat" stat 'echo 1000'
+out=$( (
+    PATH="${MOCK_BIN}/userstat:${ORIG_PATH}"
+    CLONE_TIMEOUT=99; _load_config; printf 'CT=%s\n' "$CLONE_TIMEOUT"
+) 2>&1 )
 [[ "$out" == *"not owned by root"* ]] && ok "non-root config ignored with warning" || fail "missing owner warning: $out"
 [[ "$out" == *"CT=99"* ]] && ok "non-root config leaves value unchanged" || fail "non-root config applied: $out"
 
