@@ -355,9 +355,9 @@ _stage_and_deploy() {
         printf '   Would deploy %d files:\n' "$file_count"
         while IFS= read -r f; do
             [[ -z "$f" ]] && continue
-            if [[ -n "${_backup_files[$f]:-}" && -e "/${f}" ]]; then
+            if [[ -n "${_backup_files[$f]:-}" && -e "${SYSROOT}/${f}" ]]; then
                 printf '   /%s  (backup — existing preserved)\n' "$f"
-            elif [[ -e "/${f}" || -L "/${f}" ]]; then
+            elif [[ -e "${SYSROOT}/${f}" || -L "${SYSROOT}/${f}" ]]; then
                 printf '   /%s  (overwrite)\n' "$f"
             else
                 printf '   /%s\n' "$f"
@@ -405,7 +405,7 @@ _stage_and_deploy() {
     printf ':: Deploying %s (%d files)...\n' "$name" "$file_count"
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
-        local dest="/${f}"
+        local dest="${SYSROOT}/${f}"
         local staged="${STAGE_DIR}/${f}"
 
         if [[ -n "${_backup_files[$f]:-}" && -f "$staged" && ! -L "$staged" ]]; then
@@ -440,8 +440,8 @@ _stage_and_deploy() {
                     [[ -d "$destdir" ]] || install -d -m755 "$destdir"
                     local mode; mode=$(stat -c '%a' "$staged")
                     install -m "$mode" "$staged" "${dest}.gitpkg.new"
-                    printf '   warning: /%s was modified — new version at %s.gitpkg.new\n' \
-                        "$f" "$dest"
+                    printf '   warning: /%s was modified — new version at /%s.gitpkg.new\n' \
+                        "$f" "$f"
                 fi
                 continue
             fi
@@ -502,15 +502,15 @@ _remove_tracked() {
         _validate_path "$f" || continue
 
         if [[ -n "${_preserve[$f]:-}" ]]; then
-            if [[ -L "/${f}" || -f "/${f}" ]]; then
+            if [[ -L "${SYSROOT}/${f}" || -f "${SYSROOT}/${f}" ]]; then
                 printf '   Keeping /%s (backup)\n' "$f"
                 preserved=$((preserved + 1))
             fi
             continue
         fi
 
-        if [[ -L "/${f}" || -f "/${f}" ]]; then
-            rm -f "/${f}"
+        if [[ -L "${SYSROOT}/${f}" || -f "${SYSROOT}/${f}" ]]; then
+            rm -f "${SYSROOT}/${f}"
             removed=$((removed + 1))
         fi
     done < "$filelist"
@@ -524,7 +524,7 @@ _remove_tracked() {
     }' "$filelist" | sort -ru | while IFS= read -r d; do
         [[ -z "$d" ]] && continue
         is_protected_dir "$d" && continue
-        rmdir "$d" 2>/dev/null || true
+        rmdir "${SYSROOT}${d}" 2>/dev/null || true
     done
 
     printf '   Removed %d file(s)\n' "$removed"
@@ -541,13 +541,14 @@ _record_checksums() {
     : > "$checksumfile"
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
-        if [[ -L "/${f}" ]]; then
+        local staged="${SYSROOT}/${f}"
+        if [[ -L "$staged" ]]; then
             local link_target
-            link_target=$(readlink "/${f}")
+            link_target=$(readlink "$staged")
             printf 'SYMLINK\t%s\t%s\n' "$f" "$link_target" >> "$checksumfile"
-        elif [[ -f "/${f}" ]]; then
+        elif [[ -f "$staged" ]]; then
             local hash
-            hash=$(sha256sum "/${f}" | awk '{print $1}')
+            hash=$(sha256sum "$staged" | awk '{print $1}')
             printf '%s\t%s\n' "$hash" "$f" >> "$checksumfile"
         fi
     done < "$filelist"
@@ -568,12 +569,13 @@ _verify_package() {
         [[ -z "$field1" ]] && continue
         if [[ "$field1" == "SYMLINK" ]]; then
             local filepath="$field2" expected_target="$field3"
-            if [[ ! -L "/${filepath}" ]]; then
+            local staged="${SYSROOT}/${filepath}"
+            if [[ ! -L "$staged" ]]; then
                 printf '  MISSING SYMLINK: /%s\n' "$filepath"
                 bad=1
             else
                 local actual_target
-                actual_target=$(readlink "/${filepath}")
+                actual_target=$(readlink "$staged")
                 if [[ "$actual_target" != "$expected_target" ]]; then
                     printf '  SYMLINK CHANGED: /%s (%s -> %s)\n' "$filepath" "$expected_target" "$actual_target"
                     bad=1
@@ -581,12 +583,13 @@ _verify_package() {
             fi
         else
             local expected_hash="$field1" filepath="$field2"
-            if [[ ! -f "/${filepath}" ]]; then
+            local staged="${SYSROOT}/${filepath}"
+            if [[ ! -f "$staged" ]]; then
                 printf '  MISSING:  /%s\n' "$filepath"
                 bad=1
             else
                 local actual
-                actual=$(sha256sum "/${filepath}" | awk '{print $1}')
+                actual=$(sha256sum "$staged" | awk '{print $1}')
                 if [[ "$expected_hash" != "$actual" ]]; then
                     printf '  MODIFIED: /%s\n' "$filepath"
                     bad=1
@@ -610,14 +613,15 @@ _verify_permissions() {
     echo ":: Verifying directory permissions..."
     local d
     for d in "${!EXPECTED_PERMS[@]}"; do
-        [[ -d "$d" ]] || continue
+        local target="${SYSROOT}${d}"
+        [[ -d "$target" ]] || continue
         local mode expected
-        mode=$(stat -c '%a' "$d")
+        mode=$(stat -c '%a' "$target")
         expected="${EXPECTED_PERMS[$d]}"
         if [[ "$mode" != "$expected" ]]; then
             if [[ "$fix" -eq 1 ]]; then
                 printf '   WARN: %s has mode %s, expected %s — fixing!\n' "$d" "$mode" "$expected"
-                if chmod "$expected" "$d"; then
+                if chmod "$expected" "$target"; then
                     fixed=$((fixed + 1))
                 else
                     printf '   ERROR: failed to fix mode of %s\n' "$d" >&2

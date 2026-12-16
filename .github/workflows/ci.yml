@@ -6,12 +6,14 @@ on:
       - 'gitpkg'
       - 'lib/**'
       - 'tests/*.sh'
+      - 'Makefile'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'gitpkg'
       - 'lib/**'
       - 'tests/*.sh'
+      - 'Makefile'
       - '.github/workflows/ci.yml'
 
 jobs:
@@ -24,18 +26,31 @@ jobs:
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/common.sh
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/sandbox.sh
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/package.sh
+          shellcheck -s bash -e SC1091,SC2015,SC2016,SC2030,SC2031,SC2034,SC2115,SC2181,SC2329 tests/*.sh
 
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
-      - run: bash tests/test.sh
-
-  integration:
-    runs-on: ubuntu-latest
-    steps:
       - uses: actions/checkout@v6
-      - name: Install bubblewrap
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
-      - name: Run integration tests
-        run: sudo bash tests/test_integration.sh
+        with:
+          repository: fkzys/fkzys-tools
+          path: .fkzys-tools
+      - name: Run tests with coverage
+        run: bash .fkzys-tools/bin/bash-coverage -p . --min-coverage 80 --badge bash-coverage.json
+      - name: Publish coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir badge-out
+          cp bash-coverage.json badge-out/bash-coverage.json
+          cd badge-out
+          git init -q -b badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bash-coverage.json
+          git commit -q -m "chore: update coverage badge"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges

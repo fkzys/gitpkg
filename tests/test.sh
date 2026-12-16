@@ -9,7 +9,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-source "$(dirname "${BASH_SOURCE[0]}")/test_harness.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 section "_validate_path"
 
@@ -264,9 +264,6 @@ PATH="$_saved_path"
 
 section "_verify_permissions"
 
-# shellcheck source=../lib/package.sh
-source "${PROJECT_ROOT}/lib/package.sh"
-
 PERMS_BIN="${TMPDIR_TEST}/perms_bin"
 # Mode absent from EXPECTED_PERMS, so every existing dir is seen as anomalous.
 sentinel=777
@@ -297,6 +294,7 @@ make_mock_in "$PERMS_BIN" chmod 'case "$2" in */faildir) exit 1 ;; *) exit 0 ;; 
 _verify_partial_repair() {
     bash -c '
         set -uo pipefail
+        SYSROOT=""
         source "$1/lib/package.sh"
         declare -A EXPECTED_PERMS=(["$2"]=700 ["$3"]=700)
         PATH="$4:$PATH"

@@ -3,11 +3,11 @@
 # Sourced by individual test files.
 #
 # Provides:
-#   - Assertion functions (ok, fail)
+#   - Assertion functions ok and fail
 #   - Section headers
 #   - Temporary TMPDIR_TEST with EXIT cleanup
 #   - PROJECT_ROOT and SCRIPT_DIR variables
-#   - Sources lib/common.sh and lib/sandbox.sh with _GITPKG_NO_INIT=1
+#   - Sources gitpkg and its libraries with _GITPKG_NO_INIT=1
 #
 # Copyright (C) 2026 fkzys <fkzys@proton.me>
 #                    https://github.com/fkzys/gitpkg
@@ -33,15 +33,46 @@ section() { echo ""; echo "── $1 ──"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Source libraries for unit testing with auto-init skipped so there is no config, trap or lock
+# Source the real entry point and libraries with auto-init disabled.
 _GITPKG_NO_INIT=1
-# shellcheck source=../lib/common.sh
-source "${PROJECT_ROOT}/lib/common.sh"
-# shellcheck source=../lib/sandbox.sh
-source "${PROJECT_ROOT}/lib/sandbox.sh"
+verify-lib() {
+    case "$1" in
+        /usr/lib/gitpkg/*)
+            printf '%s/lib/%s\n' "$PROJECT_ROOT" "${1##*/}"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+# shellcheck source=../gitpkg
+source "${PROJECT_ROOT}/gitpkg"
 
 TMPDIR_TEST=$(mktemp -d)
-trap 'rm -rf "$TMPDIR_TEST"' EXIT
+trap 'chmod -R u+rwX "$TMPDIR_TEST" 2>/dev/null; rm -rf "$TMPDIR_TEST"' EXIT
+
+setup_paths() {
+    chmod -R u+rwX "${TMPDIR_TEST}/root" 2>/dev/null
+    rm -rf "${TMPDIR_TEST}/var" "${TMPDIR_TEST}/run" "${TMPDIR_TEST}/etc" "${TMPDIR_TEST}/root"
+    DBDIR="${TMPDIR_TEST}/var/lib/gitpkg"
+    SRCDIR="${TMPDIR_TEST}/var/cache/gitpkg"
+    COLLECTIONSDIR="${SRCDIR}/_collections"
+    LOCK_DIR="${TMPDIR_TEST}/run/gitpkg"
+    LOCK_FILE="${LOCK_DIR}/gitpkg.lock"
+    CONFDIR="${TMPDIR_TEST}/etc/gitpkg"
+    REPOS_CONF="${CONFDIR}/repos.conf"
+    MIRRORLIST="${CONFDIR}/mirrorlist"
+    PKGLIST="${CONFDIR}/pkglist"
+    COLLECTIONS_CONF="${CONFDIR}/collections.conf"
+    COLLECTIONS_LIST="${CONFDIR}/collections"
+    SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
+    SIGNERS_CONF="${CONFDIR}/signers.conf"
+    GITPKG_CONF="${CONFDIR}/gitpkg.conf"
+    SYSROOT=""
+    mkdir -p "$DBDIR" "$SRCDIR" "$LOCK_DIR" "$CONFDIR"
+}
+
+setup_paths
 
 MOCK_BIN="${TMPDIR_TEST}/mock_bin"
 mkdir -p "$MOCK_BIN"
