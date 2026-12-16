@@ -14,20 +14,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 require_root() { :; }
 
-cat > "${MOCK_BIN}/bwrap" <<'MOCKBWRAP'
-#!/bin/bash
-while [[ $# -gt 0 ]]; do
-    if [[ "$1" == "--" ]]; then
-        shift
-        break
-    fi
-    shift
-done
-exec "$@"
-MOCKBWRAP
-chmod +x "${MOCK_BIN}/bwrap"
-export PATH="${MOCK_BIN}:${ORIG_PATH}"
-
 git_commit() {
     local dir="$1" msg="$2"
     git -C "$dir" add -A &>/dev/null

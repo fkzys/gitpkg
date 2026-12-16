@@ -195,6 +195,113 @@ EOF
 _has_make_target "$MAKEDIR" install && ok "install-only Makefile" || fail "install-only Makefile rejected"
 _has_make_target "$MAKEDIR" build   && fail "build found in install-only" || ok "build absent in install-only"
 
+section "_build_bwrap_args"
+
+_args_has_seq() {
+    local file="$1"; shift
+    local -a args=() expected=("$@")
+    mapfile -d '' -t args < "$file"
+    local i j
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        for ((j = 0; j < ${#expected[@]}; j++)); do
+            [[ "${args[$((i + j))]:-}" == "${expected[$j]}" ]] || continue 2
+        done
+        return 0
+    done
+    return 1
+}
+
+ARGS_FILE="${TMPDIR_TEST}/bwrap.args"
+_build_bwrap_args > "$ARGS_FILE"
+
+for flag in --die-with-parent --new-session --unshare-pid --unshare-uts --unshare-ipc --clearenv; do
+    _args_has_seq "$ARGS_FILE" "$flag" && ok "includes ${flag}" || fail "missing ${flag}"
+done
+_args_has_seq "$ARGS_FILE" --setenv PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    && ok "sets clean PATH" || fail "clean PATH missing"
+_args_has_seq "$ARGS_FILE" --setenv HOME "$HOME" \
+    && ok "preserves HOME" || fail "HOME missing"
+_args_has_seq "$ARGS_FILE" --setenv TERM dumb \
+    && ok "sets TERM=dumb" || fail "TERM missing"
+_args_has_seq "$ARGS_FILE" --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run \
+    && ok "mounts proc, dev, tmp and run" || fail "base mounts missing"
+
+if [[ -d /usr ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /usr /usr \
+        && ok "ro-binds /usr" || fail "/usr not bound"
+fi
+if [[ -L /bin ]]; then
+    _args_has_seq "$ARGS_FILE" --symlink "$(readlink /bin)" /bin \
+        && ok "preserves symlinked /bin" || fail "/bin symlink missing"
+elif [[ -d /bin ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /bin /bin \
+        && ok "ro-binds /bin" || fail "/bin not bound"
+fi
+if [[ -d /etc ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /etc /etc \
+        && ok "ro-binds /etc" || fail "/etc not bound"
+fi
+
+section "_sandboxed_make"
+
+SANDBOX_WORK="${TMPDIR_TEST}/sandbox-work"
+SANDBOX_DEST="${TMPDIR_TEST}/sandbox-dest"
+SANDBOX_HOME="${TMPDIR_TEST}/sandbox-home"
+mkdir -p "$SANDBOX_WORK" "$SANDBOX_DEST" "${SANDBOX_HOME}/.cache" "${SANDBOX_HOME}/.dotnet"
+cat > "${SANDBOX_WORK}/Makefile" <<'MK'
+build:
+	@printf 'built\n' > built.marker
+install:
+	@printf 'installed\n' > "$(DESTDIR)/stamp"
+MK
+
+BWRAP_LOG="${TMPDIR_TEST}/bwrap.log"
+export BWRAP_LOG
+export MAKEFLAGS="--no-print-directory"
+SAVED_HOME="$HOME"
+HOME="$SANDBOX_HOME"
+export HOME
+
+_sandboxed_make install "$SANDBOX_WORK" "$SANDBOX_DEST"
+rc=$?
+[[ $rc -eq 0 && "$(cat "${SANDBOX_DEST}/stamp")" == "installed" ]] \
+    && ok "sandboxed make install runs through bwrap" || fail "sandboxed install failed rc=$rc"
+
+_args_has_seq "$BWRAP_LOG" --clearenv && ok "make inherits bwrap args" || fail "bwrap args not passed"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_WORK" "$SANDBOX_WORK" \
+    && ok "binds work directory" || fail "work bind missing"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_DEST" "$SANDBOX_DEST" \
+    && ok "binds destination directory" || fail "destination bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv MAKEFLAGS "--no-print-directory" \
+    && ok "forwards MAKEFLAGS" || fail "MAKEFLAGS missing"
+_args_has_seq "$BWRAP_LOG" --bind "${SANDBOX_HOME}/.cache" "${SANDBOX_HOME}/.cache" \
+    && ok "binds cache directory" || fail "cache bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv XDG_CACHE_HOME "${SANDBOX_HOME}/.cache" \
+    && ok "sets XDG_CACHE_HOME" || fail "XDG_CACHE_HOME missing"
+_args_has_seq "$BWRAP_LOG" --bind "${SANDBOX_HOME}/.dotnet" "${SANDBOX_HOME}/.dotnet" \
+    && ok "binds dotnet directory" || fail "dotnet bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_CLI_HOME "$SANDBOX_HOME" \
+    && ok "sets DOTNET_CLI_HOME" || fail "DOTNET_CLI_HOME missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_NOLOGO 1 \
+    && ok "sets DOTNET_NOLOGO" || fail "DOTNET_NOLOGO missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_CLI_TELEMETRY_OPTOUT 1 \
+    && ok "sets DOTNET_CLI_TELEMETRY_OPTOUT" || fail "DOTNET_CLI_TELEMETRY_OPTOUT missing"
+_args_has_seq "$BWRAP_LOG" -- make -C "$SANDBOX_WORK" install "DESTDIR=$SANDBOX_DEST" \
+    && ok "passes make target and DESTDIR after --" || fail "make invocation wrong"
+
+_sandboxed_make build "$SANDBOX_WORK"
+rc=$?
+[[ $rc -eq 0 && -f "${SANDBOX_WORK}/built.marker" ]] \
+    && ok "sandboxed build without destdir succeeds" || fail "sandboxed build failed rc=$rc"
+_args_has_seq "$BWRAP_LOG" -- make -C "$SANDBOX_WORK" build \
+    && ok "passes build target without DESTDIR" || fail "build invocation wrong"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_DEST" "$SANDBOX_DEST" \
+    && fail "destdir bound for build" || ok "no destination bind for build"
+
+unset BWRAP_LOG MAKEFLAGS
+HOME="$SAVED_HOME"
+export HOME
+
 section "_is_url"
 
 _is_url "https://github.com/user/repo"         && ok "https URL detected"    || fail "https URL not detected"

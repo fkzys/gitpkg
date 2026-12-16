@@ -31,22 +31,40 @@ jobs:
   test:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v6
         with:
           repository: fkzys/fkzys-tools
+          ref: 5b2a3b724dc7ad2853928c37a6fcc68f99059e3c
           path: .fkzys-tools
+          persist-credentials: false
       - name: Run tests with coverage
         run: bash .fkzys-tools/bin/bash-coverage -p . --min-coverage 80 --badge bash-coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bash-coverage
+          path: bash-coverage.json
+          if-no-files-found: error
+
+  badge:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bash-coverage
+          path: badge-out
       - name: Publish coverage badge
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir badge-out
-          cp bash-coverage.json badge-out/bash-coverage.json
           cd badge-out
           git init -q -b badges
           git config user.name "github-actions[bot]"

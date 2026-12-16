@@ -79,6 +79,14 @@ mkdir -p "$MOCK_BIN"
 
 ORIG_PATH="$PATH"
 
+install_mock_bwrap() {
+    cp "${SCRIPT_DIR}/mock-bwrap.sh" "${MOCK_BIN}/bwrap"
+    chmod +x "${MOCK_BIN}/bwrap"
+    export PATH="${MOCK_BIN}:${ORIG_PATH}"
+}
+
+install_mock_bwrap
+
 # Write a mock script into an arbitrary directory.
 # Does not track calls because gitpkg unit tests don't need call tracking.
 make_mock_in() {

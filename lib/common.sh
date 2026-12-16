@@ -25,6 +25,7 @@ SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
 SIGNERS_CONF="${CONFDIR}/signers.conf"
 GITPKG_CONF="${CONFDIR}/gitpkg.conf"
 
+# Test-only path prefix; symlinked parents under SYSROOT are not confined.
 SYSROOT=""
 
 # Defaults, overridden by config, then by flags

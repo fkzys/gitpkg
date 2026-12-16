@@ -30,7 +30,7 @@ rc=$?
 [[ $rc -ne 0 ]] && ok "missing dependencies fail" || fail "missing dependencies passed"
 [[ "$out" == *"required dependency not found"* ]] && ok "missing dependency message" || fail "wrong message: $out"
 
-( PATH="$ORIG_PATH" _check_deps )
+( _check_deps )
 [[ $? -eq 0 ]] && ok "all dependencies present" || fail "dependencies rejected"
 
 section "acquire_lock"

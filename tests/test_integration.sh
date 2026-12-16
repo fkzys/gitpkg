@@ -19,8 +19,8 @@ set -uo pipefail
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-for dep in git make find sha256sum timeout flock; do
-    command -v "$dep" &>/dev/null || { echo "SKIP: ${dep} not found"; exit 0; }
+for dep in git make find sha256sum timeout flock setsid pkill; do
+    command -v "$dep" &>/dev/null || { echo "ERROR: ${dep} not found" >&2; exit 1; }
 done
 
 PASS=0
@@ -82,17 +82,7 @@ export GITPKG_TEST_SIGNERS_DEFAULT="$SIGNERS_DEFAULT"
 export GITPKG_TEST_SIGNERS_CONF="$SIGNERS_CONF"
 export GITPKG_TEST_GITPKG_CONF="$GITPKG_CONF"
 
-cat > "${MOCK_BIN}/bwrap" <<'MOCKBWRAP'
-#!/bin/bash
-while [[ $# -gt 0 ]]; do
-    if [[ "$1" == "--" ]]; then
-        shift
-        break
-    fi
-    shift
-done
-exec "$@"
-MOCKBWRAP
+cp "${SCRIPT_DIR}/tests/mock-bwrap.sh" "${MOCK_BIN}/bwrap"
 chmod +x "${MOCK_BIN}/bwrap"
 
 cat > "${WRAPPER_BIN}/gitpkg" <<'WRAPPER'
@@ -239,11 +229,13 @@ git -c init.defaultBranch=main init --bare "$REMOTE" &>/dev/null
 git clone "$REMOTE" "$WORK" &>/dev/null
 BRANCH=main
 
-# v1: Makefile + binary + depends
-printf 'PREFIX = /usr\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n' \
-    "$PKG" > "${WORK}/Makefile"
+# v1: Makefile + binary + config + depends
+printf 'PREFIX = /usr\ninstall:\n\tinstall -Dm755 mybin $(DESTDIR)$(PREFIX)/bin/%s\n\tinstall -Dm644 myconf $(DESTDIR)/etc/%s.conf\n' \
+    "$PKG" "$PKG" > "${WORK}/Makefile"
 printf '#!/bin/sh\necho v1\n' > "${WORK}/mybin"
 chmod +x "${WORK}/mybin"
+printf 'conf-v1\n' > "${WORK}/myconf"
+printf '/etc/%s.conf\n' "$PKG" > "${WORK}/backup"
 printf 'system:coreutils\n' > "${WORK}/depends"
 
 _commit "v1"
@@ -256,13 +248,18 @@ V1=$(git -C "$WORK" rev-parse HEAD)
 printf '\n── Setup: simulating installed v1 ─────────────\n'
 
 git clone "$REMOTE" "${SRCDIR}/${PKG}" &>/dev/null
-mkdir -p "${DBDIR}/${PKG}"
+mkdir -p "${DBDIR}/${PKG}" "${SYSROOT}/etc"
 printf '%s\n' "$V1" > "${DBDIR}/${PKG}/commit"
-printf 'usr/bin/%s\n' "$PKG" > "${DBDIR}/${PKG}/files"
+printf 'usr/bin/%s\netc/%s.conf\n' "$PKG" "$PKG" > "${DBDIR}/${PKG}/files"
+cp "${WORK}/backup" "${DBDIR}/${PKG}/backup"
 install -Dm755 "${WORK}/mybin" "${SYSROOT}/usr/bin/${PKG}"
+install -Dm644 "${WORK}/myconf" "${SYSROOT}/etc/${PKG}.conf"
+printf '%s\tetc/%s.conf\n' "$(sha256sum "${SYSROOT}/etc/${PKG}.conf" | awk '{print $1}')" "$PKG" \
+    > "${DBDIR}/${PKG}/backup_checksums"
 
 [[ -f "${SYSROOT}/usr/bin/${PKG}" ]]          && ok "v1 binary deployed" || fail "v1 binary missing"
 [[ "$("${SYSROOT}/usr/bin/${PKG}")" == "v1" ]] && ok "v1 outputs correctly" || fail "v1 output wrong"
+[[ "$(cat "${SYSROOT}/etc/${PKG}.conf")" == "conf-v1" ]] && ok "v1 config deployed" || fail "v1 config wrong"
 
 # Primary regression test.  The bug was:
 #   [[ -f "${workdir}/backup" ]]   # workdir: unbound variable
@@ -275,8 +272,8 @@ install -Dm755 "${WORK}/mybin" "${SYSROOT}/usr/bin/${PKG}"
 printf '\n── Test 1: standalone update ──────────────────\n'
 
 printf '#!/bin/sh\necho v2\n' > "${WORK}/mybin"
+printf 'conf-v2\n' > "${WORK}/myconf"
 printf 'system:coreutils\nsystem:findutils\n' > "${WORK}/depends"
-printf '/etc/%s.conf\n' "$PKG" > "${WORK}/backup"
 
 _commit "v2"
 git -C "$WORK" push &>/dev/null
@@ -315,6 +312,17 @@ fi
     && ok "backup list synced to dbdir" \
     || fail "backup list NOT synced — workdir bug"
 
+[[ "$(cat "${SYSROOT}/etc/${PKG}.conf")" == "conf-v2" ]] \
+    && ok "unmodified backup config updated to v2" \
+    || fail "backup config not updated: $(cat "${SYSROOT}/etc/${PKG}.conf" 2>/dev/null)"
+[[ ! -e "${SYSROOT}/etc/${PKG}.conf.gitpkg.new" ]] \
+    && ok "no .gitpkg.new for unmodified backup" \
+    || fail "unexpected .gitpkg.new after clean update"
+want_hash=$(sha256sum "${SYSROOT}/etc/${PKG}.conf" | awk '{print $1}')
+grep -qxF "${want_hash}	etc/${PKG}.conf" "${DBDIR}/${PKG}/backup_checksums" \
+    && ok "backup checksum updated to v2" \
+    || fail "backup checksum not updated"
+
 printf '\n── Test 2: update (already up to date) ────────\n'
 
 output=$(gitpkg update "$PKG" --nosig --skip-inspect 2>&1)
@@ -325,6 +333,7 @@ grep -qi -- "up to date" <<< "$output" \
 printf '\n── Test 3: update --dry-run ───────────────────\n'
 
 printf '#!/bin/sh\necho v3\n' > "${WORK}/mybin"
+printf 'conf-v3\n' > "${WORK}/myconf"
 _commit "v3"
 git -C "$WORK" push &>/dev/null
 V3=$(git -C "$WORK" rev-parse HEAD)
@@ -346,11 +355,22 @@ out=$("${SYSROOT}/usr/bin/${PKG}" 2>&1 || true)
 
 printf '\n── Test 4: real update to v3 ──────────────────\n'
 
-if gitpkg update "$PKG" --nosig --skip-inspect --nodeps &>/dev/null; then
+printf 'user-modified\n' > "${SYSROOT}/etc/${PKG}.conf"
+if output=$(gitpkg update "$PKG" --nosig --skip-inspect --nodeps 2>&1); then
     ok "v3 update exited 0"
 else
-    fail "v3 update failed"
+    fail "v3 update failed: $(echo "$output" | tail -1)"
 fi
+
+[[ "$(cat "${SYSROOT}/etc/${PKG}.conf")" == "user-modified" ]] \
+    && ok "user-modified backup preserved" \
+    || fail "user-modified backup overwritten: $(cat "${SYSROOT}/etc/${PKG}.conf" 2>/dev/null)"
+[[ "$(cat "${SYSROOT}/etc/${PKG}.conf.gitpkg.new" 2>/dev/null)" == "conf-v3" ]] \
+    && ok "new backup version written beside preserved file" \
+    || fail "missing .gitpkg.new with conf-v3"
+grep -q -- "warning: /etc/${PKG}.conf was modified" <<< "$output" \
+    && ok "modified backup warning printed" \
+    || fail "modified backup warning missing: ${output}"
 
 if [[ -f "${SYSROOT}/usr/bin/${PKG}" ]]; then
     out=$("${SYSROOT}/usr/bin/${PKG}" 2>&1 || true)
@@ -393,6 +413,7 @@ fi
 
 [[ ! -f "${SYSROOT}/usr/bin/${PKG}" ]] && ok "binary removed"  || fail "binary still exists"
 [[ ! -d "${DBDIR}/${PKG}" ]] && ok "db entry removed" || fail "db entry remains"
+[[ -f "${SYSROOT}/etc/${PKG}.conf" ]] && ok "backup config preserved on remove" || fail "backup config removed"
 
 printf '\n── Test 7: install via direct URL ──────────────\n'
 
