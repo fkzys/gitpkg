@@ -325,11 +325,11 @@ git_commit "$PKGSRC" dryrun
 out=$( ( _stage_and_deploy dryrun 1 "$PKGSRC" "$PKGSRC" ) 2>&1 )
 rc=$?
 [[ $rc -eq 1 ]] && ok "dry run returns 1" || fail "dry run returned $rc"
-echo "$out" | grep -q "Would deploy 3 files" && ok "dry run file count" || fail "missing count: $out"
-echo "$out" | grep -q "/usr/bin/dryrun  (overwrite)" && ok "dry run overwrite reported" || fail "overwrite missing: $out"
-echo "$out" | grep -q "/etc/dryrun.conf  (backup — existing preserved)" \
+[[ "$out" == *"Would deploy 3 files"* ]] && ok "dry run file count" || fail "missing count: $out"
+[[ "$out" == *"/usr/bin/dryrun  (overwrite)"* ]] && ok "dry run overwrite reported" || fail "overwrite missing: $out"
+[[ "$out" == *"/etc/dryrun.conf  (backup — existing preserved)"* ]] \
     && ok "dry run preserved backup reported" || fail "backup line missing: $out"
-echo "$out" | grep -q "/etc/dryrun-new.conf" && ok "dry run new file listed" || fail "new line missing: $out"
+[[ "$out" == *"/etc/dryrun-new.conf"* ]] && ok "dry run new file listed" || fail "new line missing: $out"
 [[ ! -d "${DBDIR}/dryrun" ]] && ok "dry run creates no dbdir" || fail "dry run created dbdir"
 [[ "$(cat "${SYSROOT}/usr/bin/dryrun")" == "old" ]] \
     && ok "dry run leaves system file unchanged" || fail "dry run modified file"
@@ -383,7 +383,7 @@ rc=$?
     && ok "user-modified file preserved" || fail "user file overwritten"
 [[ "$(cat "${SYSROOT}/etc/backpkg.conf.gitpkg.new")" == "pkg-conf-v3" ]] \
     && ok "new backup version written alongside" || fail "new version missing"
-echo "$out" | grep -q "warning: /etc/backpkg.conf was modified" \
+[[ "$out" == *"warning: /etc/backpkg.conf was modified"* ]] \
     && ok "modified backup warning printed" || fail "warning missing: $out"
 
 rm -f "${SYSROOT}/etc/backpkg.conf"
@@ -474,11 +474,11 @@ rc=$?
 [[ -f "${SYSROOT}/etc/preserved.conf" ]] && ok "backup file preserved" || fail "backup removed"
 [[ ! -d "${SYSROOT}/opt/removeme" ]] && ok "empty non-protected dir removed" || fail "dir remains"
 [[ -d "${SYSROOT}/usr/bin" ]] && ok "protected dir kept" || fail "protected dir removed"
-echo "$out" | grep -q "Keeping /etc/preserved.conf (backup)" \
+[[ "$out" == *"Keeping /etc/preserved.conf (backup)"* ]] \
     && ok "backup preservation reported" || fail "preserve message missing"
-echo "$out" | grep -q "Preserved 1 backup file" \
+[[ "$out" == *"Preserved 1 backup file"* ]] \
     && ok "preserved count reported" || fail "preserved count missing"
-echo "$out" | grep -q "Removed 3 file(s)" \
+[[ "$out" == *"Removed 3 file(s)"* ]] \
     && ok "removed count reported" || fail "removed count wrong: $out"
 
 out=$( _remove_tracked missing 2>&1 )

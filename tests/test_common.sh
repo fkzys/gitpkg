@@ -138,24 +138,24 @@ out=$( (
 ) 2>&1 )
 rc=$?
 [[ $rc -eq 0 ]] && ok "root config loads" || fail "root config failed: $out"
-echo "$out" | grep -q 'CT=42 FT=15 ST=7' \
+[[ "$out" == *'CT=42 FT=15 ST=7'* ]] \
     && ok "valid config values parsed and quotes stripped" \
     || fail "wrong config values: $out"
-echo "$out" | grep -q 'unknown config key ignored: UNKNOWN_KEY' \
+[[ "$out" == *'unknown config key ignored: UNKNOWN_KEY'* ]] \
     && ok "unknown key warned" || fail "unknown key warning missing: $out"
-echo "$out" | grep -q 'CLONE_TIMEOUT must be numeric, ignored' \
+[[ "$out" == *'CLONE_TIMEOUT must be numeric, ignored'* ]] \
     && ok "non-numeric value warned" || fail "numeric warning missing: $out"
-echo "$out" | grep -q 'CT=42' \
+[[ "$out" == *'CT=42'* ]] \
     && ok "warning does not overwrite prior valid value" \
     || fail "invalid value overwrote: $out"
 
 section "_install_traps"
 
 out=$( ( _install_traps; trap -p EXIT INT TERM HUP ) 2>&1 )
-echo "$out" | grep -q "exit 130" && ok "INT trap installed" || fail "INT trap missing: $out"
-echo "$out" | grep -q "exit 143" && ok "TERM trap installed" || fail "TERM trap missing: $out"
-echo "$out" | grep -q "exit 129" && ok "HUP trap installed" || fail "HUP trap missing: $out"
-echo "$out" | grep -q "cleanup" && ok "EXIT cleanup trap installed" || fail "EXIT trap missing: $out"
+[[ "$out" == *"exit 130"* ]] && ok "INT trap installed" || fail "INT trap missing: $out"
+[[ "$out" == *"exit 143"* ]] && ok "TERM trap installed" || fail "TERM trap missing: $out"
+[[ "$out" == *"exit 129"* ]] && ok "HUP trap installed" || fail "HUP trap missing: $out"
+[[ "$out" == *"cleanup"* ]] && ok "EXIT cleanup trap installed" || fail "EXIT trap missing: $out"
 
 section "_name_from_url error"
 

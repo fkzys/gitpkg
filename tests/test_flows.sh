@@ -128,8 +128,8 @@ printf 'gitpkg:missing-dep\n' > "${WORK}/depends"
 git_commit "$WORK" deps
 git -C "$WORK" push -q "$BARE" main
 out=$( pkg_main install "file://${BARE}" --nosig --skip-inspect <<< 'n' 2>&1 )
-echo "$out" | grep -q 'Missing dependencies' && ok "missing deps reported on install" || fail "deps report missing: $out"
-echo "$out" | grep -q 'Skipped depspkg' && ok "install aborted on missing deps" || fail "no skip: $out"
+[[ "$out" == *'Missing dependencies'* ]] && ok "missing deps reported on install" || fail "deps report missing: $out"
+[[ "$out" == *'Skipped depspkg'* ]] && ok "install aborted on missing deps" || fail "no skip: $out"
 [[ ! -d "${DBDIR}/depspkg" && ! -d "${SRCDIR}/depspkg" ]] \
     && ok "declined install leaves no state" || fail "declined install left state"
 out=$( pkg_main install "file://${BARE}" --nosig --skip-inspect <<< 'y' 2>&1 )
@@ -140,8 +140,8 @@ rc=$?
 setup_flow_env
 new_remote promptpkg
 out=$( pkg_main install "file://${BARE}" --nosig --nodeps <<< 'n' 2>&1 )
-echo "$out" | grep -q 'Makefile for promptpkg' && ok "Makefile shown before install" || fail "no Makefile output: $out"
-echo "$out" | grep -q 'Skipped promptpkg' && ok "install declined at prompt" || fail "no decline: $out"
+[[ "$out" == *'Makefile for promptpkg'* ]] && ok "Makefile shown before install" || fail "no Makefile output: $out"
+[[ "$out" == *'Skipped promptpkg'* ]] && ok "install declined at prompt" || fail "no decline: $out"
 [[ ! -d "${DBDIR}/promptpkg" ]] && ok "declined prompt install leaves no dbdir" || fail "dbdir created"
 out=$( pkg_main install "file://${BARE}" --nosig --nodeps <<< 'y' 2>&1 )
 rc=$?
@@ -221,9 +221,9 @@ printf 'file:///missing-primary\nfile://%s\n' "$BARE" > "${DBDIR}/fallback/urls"
 out=$( ( _update_standalone_package fallback "$V1" 1 1 1 1 ) 2>&1 )
 rc=$?
 [[ $rc -eq 0 ]] && ok "fallback fetch update succeeds" || fail "fallback update failed: $out"
-echo "$out" | grep -q 'Primary fetch failed' && ok "primary fetch failure reported" || fail "no primary failure: $out"
-echo "$out" | grep -q "Trying file://${BARE}" && ok "fallback URL tried" || fail "fallback URL missing: $out"
-echo "$out" | grep -q 'would update' && ok "fallback update reaches dry-run" || fail "no dry-run after fallback: $out"
+[[ "$out" == *'Primary fetch failed'* ]] && ok "primary fetch failure reported" || fail "no primary failure: $out"
+[[ "$out" == *"Trying file://${BARE}"* ]] && ok "fallback URL tried" || fail "fallback URL missing: $out"
+[[ "$out" == *'would update'* ]] && ok "fallback update reaches dry-run" || fail "no dry-run after fallback: $out"
 
 setup_flow_env
 new_remote nofallback
@@ -235,7 +235,7 @@ out=$( ( _update_standalone_package nofallback old 0 1 1 1 ) 2>&1 )
 rc=$?
 [[ $rc -ne 0 && "$out" == *"fetch failed for nofallback"* ]] \
     && ok "all fallback fetch failures abort update" || fail "fetch failure: $out"
-echo "$out" | grep -q 'Trying file:///bad2 ... fail' && ok "failed fallback attempt logged" || fail "fallback log missing: $out"
+[[ "$out" == *'Trying file:///bad2 ... fail'* ]] && ok "failed fallback attempt logged" || fail "fallback log missing: $out"
 
 setup_flow_env
 new_remote sigupd
@@ -262,8 +262,8 @@ git_commit "$WORK" v2
 git -C "$WORK" push -q "$BARE" main
 V2=$(git -C "$WORK" rev-parse HEAD)
 out=$( ( _update_standalone_package promptupd "$V1" 0 0 1 1 <<< 'n' ) 2>&1 )
-echo "$out" | grep -q 'Makefile changes for promptupd' && ok "Makefile diff shown on update" || fail "diff missing: $out"
-echo "$out" | grep -q 'Skipped promptupd' && ok "update declined at prompt" || fail "no skip on update: $out"
+[[ "$out" == *'Makefile changes for promptupd'* ]] && ok "Makefile diff shown on update" || fail "diff missing: $out"
+[[ "$out" == *'Skipped promptupd'* ]] && ok "update declined at prompt" || fail "no skip on update: $out"
 [[ "$(tr -cd 'a-f0-9' < "${DBDIR}/promptupd/commit")" == "$V1" ]] \
     && ok "declined update keeps commit" || fail "commit changed"
 out=$( ( _update_standalone_package promptupd "$V1" 0 0 1 1 <<< 'y' ) 2>&1 )
@@ -296,7 +296,7 @@ git_commit "$WORK" v2
 git -C "$WORK" push -q "$BARE" main
 V2=$(git -C "$WORK" rev-parse HEAD)
 out=$( ( _update_standalone_package depsupd "$V1" 0 1 0 1 <<< 'n' ) 2>&1 )
-echo "$out" | grep -q 'Skipped depsupd' && ok "update declined on missing deps" || fail "deps decline: $out"
+[[ "$out" == *'Skipped depsupd'* ]] && ok "update declined on missing deps" || fail "deps decline: $out"
 [[ "$(tr -cd 'a-f0-9' < "${DBDIR}/depsupd/commit")" == "$V1" ]] \
     && ok "declined deps update keeps commit" || fail "commit changed"
 out=$( ( _update_standalone_package depsupd "$V1" 0 1 0 1 <<< 'y' ) 2>&1 )
@@ -347,7 +347,7 @@ out=$( (
     declare -A _FETCHED_COLLECTIONS=()
     _update_collection_package pkg1 coll "$C1" 0 1 1 1
 ) 2>&1 )
-echo "$out" | grep -q 'no subdir changes' && ok "collection update without subdir changes reported" || fail "no-subdir output: $out"
+[[ "$out" == *'no subdir changes'* ]] && ok "collection update without subdir changes reported" || fail "no-subdir output: $out"
 [[ "$(tr -cd 'a-f0-9' < "${DBDIR}/pkg1/commit")" == "$C2" ]] \
     && ok "collection commit advanced without redeploy" || fail "collection commit not advanced"
 
@@ -360,7 +360,7 @@ out=$( (
     declare -A _FETCHED_COLLECTIONS=()
     _update_collection_package pkg1 coll "$C2" 1 1 1 1
 ) 2>&1 )
-echo "$out" | grep -q 'would update, collection: coll' && ok "collection dry-run update" || fail "collection dry-run: $out"
+[[ "$out" == *'would update, collection: coll'* ]] && ok "collection dry-run update" || fail "collection dry-run: $out"
 [[ "$(tr -cd 'a-f0-9' < "${DBDIR}/pkg1/commit")" == "$C2" ]] \
     && ok "collection dry-run keeps commit" || fail "collection dry-run changed commit"
 
@@ -368,8 +368,8 @@ out=$( (
     declare -A _FETCHED_COLLECTIONS=()
     _update_collection_package pkg1 coll "$C2" 0 0 1 1 <<< 'n'
 ) 2>&1 )
-echo "$out" | grep -q 'Makefile changes for pkg1' && ok "collection Makefile diff shown" || fail "collection diff missing: $out"
-echo "$out" | grep -q 'Skipped pkg1' && ok "collection update declined at prompt" || fail "collection decline: $out"
+[[ "$out" == *'Makefile changes for pkg1'* ]] && ok "collection Makefile diff shown" || fail "collection diff missing: $out"
+[[ "$out" == *'Skipped pkg1'* ]] && ok "collection update declined at prompt" || fail "collection decline: $out"
 
 out=$( (
     declare -A _FETCHED_COLLECTIONS=()
@@ -403,9 +403,9 @@ out=$( (
 ) 2>&1 )
 rc=$?
 [[ $rc -eq 0 ]] && ok "collection fallback fetch succeeds" || fail "collection fallback failed: $out"
-echo "$out" | grep -q 'Primary fetch failed for collection coll' \
+[[ "$out" == *'Primary fetch failed for collection coll'* ]] \
     && ok "collection primary fetch failure reported" || fail "collection fetch notice missing: $out"
-echo "$out" | grep -q 'Trying file:///missing-primary ... fail' && ok "collection fallback fail logged" || fail "collection fallback log: $out"
+[[ "$out" == *'Trying file:///missing-primary ... fail'* ]] && ok "collection fallback fail logged" || fail "collection fallback log: $out"
 
 # All collection fetch attempts fail
 git -C "${COLLECTIONSDIR}/coll" remote set-url origin file:///bad1
@@ -478,18 +478,18 @@ printf 'keep\n' > "${SYSROOT}/etc/keep.conf"
 out=$( ( cmd_remove 1 0 0 target ) 2>&1 )
 rc=$?
 [[ $rc -eq 0 ]] && ok "dry-run remove with reverse deps" || fail "dry-run remove failed: $out"
-echo "$out" | grep -q 'following installed packages depend on target' \
+[[ "$out" == *'following installed packages depend on target'* ]] \
     && ok "reverse dependency listed" || fail "reverse dep missing: $out"
-echo "$out" | grep -q 'dependent' && ok "dependent package named" || fail "dependent name missing: $out"
-echo "$out" | grep -q 'Would remove target' && ok "dry-run remove lists files" || fail "dry-run list missing: $out"
-echo "$out" | grep -q '/etc/keep.conf  (backup — preserved)' \
+[[ "$out" == *'dependent'* ]] && ok "dependent package named" || fail "dependent name missing: $out"
+[[ "$out" == *'Would remove target'* ]] && ok "dry-run remove lists files" || fail "dry-run list missing: $out"
+[[ "$out" == *'/etc/keep.conf  (backup — preserved)'* ]] \
     && ok "dry-run marks preserved backup" || fail "backup mark missing: $out"
-echo "$out" | grep -q 'Use --nodeps to skip this check' \
+[[ "$out" == *'Use --nodeps to skip this check'* ]] \
     && ok "dry-run suggests --nodeps" || fail "nodeps hint missing: $out"
 [[ -f "${SYSROOT}/usr/bin/target" ]] && ok "dry-run remove keeps files" || fail "dry-run removed file"
 
 out=$( ( cmd_remove 0 0 0 target <<< 'n' ) 2>&1 )
-echo "$out" | grep -q 'Aborted.' && ok "remove aborted on reverse dep prompt" || fail "remove abort missing: $out"
+[[ "$out" == *'Aborted.'* ]] && ok "remove aborted on reverse dep prompt" || fail "remove abort missing: $out"
 [[ -f "${SYSROOT}/usr/bin/target" ]] && ok "aborted remove keeps files" || fail "aborted remove deleted file"
 
 out=$( ( cmd_remove 0 0 0 target <<< 'y' ) 2>&1 )
@@ -498,7 +498,7 @@ rc=$?
 [[ ! -f "${SYSROOT}/usr/bin/target" ]] && ok "confirmed remove deletes binary" || fail "binary remains"
 [[ -f "${SYSROOT}/etc/keep.conf" ]] && ok "remove preserves backup file" || fail "backup deleted"
 [[ -d "${DBDIR}/dependent" ]] && ok "dependent package remains" || fail "dependent removed"
-echo "$out" | grep -q 'Removed target' && ok "remove reports package removed" || fail "removed message missing: $out"
+[[ "$out" == *'Removed target'* ]] && ok "remove reports package removed" || fail "removed message missing: $out"
 
 setup_flow_env
 mkdir -p "${DBDIR}/plain" "${SRCDIR}/plain" "${SYSROOT}/usr/bin"
@@ -506,8 +506,8 @@ printf 'usr/bin/plain\n' > "${DBDIR}/plain/files"
 printf 'old\n' > "${SYSROOT}/usr/bin/plain"
 printf 'cached\n' > "${SRCDIR}/plain/file"
 out=$( ( cmd_remove 0 0 1 plain <<< 'n' ) 2>&1 )
-echo "$out" | grep -q 'Will remove plain (1 files)' && ok "remove confirmation count" || fail "remove count: $out"
-echo "$out" | grep -q 'Aborted.' && ok "remove aborted at confirmation" || fail "confirmation abort missing: $out"
+[[ "$out" == *'Will remove plain (1 files)'* ]] && ok "remove confirmation count" || fail "remove count: $out"
+[[ "$out" == *'Aborted.'* ]] && ok "remove aborted at confirmation" || fail "confirmation abort missing: $out"
 [[ -f "${SYSROOT}/usr/bin/plain" ]] && ok "declined remove keeps file" || fail "declined remove deleted file"
 
 out=$( ( cmd_remove 0 0 1 plain <<< 'y' ) 2>&1 )

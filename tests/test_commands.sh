@@ -63,7 +63,7 @@ out=$( (
         "$DRY_RUN" "$YES" "$FIX" "$SKIP_INSPECT" "$NEEDED" "$NODEPS" "$NOSIG" \
         "$CLONE_TIMEOUT" "$FETCH_TIMEOUT" "$STATUS_TIMEOUT"
 ) 2>&1 )
-echo "$out" | grep -q '1 1 1 1 1 1 1 10 5 3' \
+[[ "$out" == *'1 1 1 1 1 1 1 10 5 3'* ]] \
     && ok "parsed option values stored" || fail "wrong option values: $out"
 
 out=$( ( main repo-list --clone-timeout abc ) 2>&1 )
@@ -196,7 +196,7 @@ echo "$out" | grep -q 'default-coll.*\[default\]' \
     && ok "default collection listed" || fail "default collection missing: $out"
 
 out=$( cmd_collection_del "coll-a" 2>&1 )
-echo "$out" | grep -q "Removed collection: coll-a" && ok "collection removed" || fail "remove failed: $out"
+[[ "$out" == *"Removed collection: coll-a"* ]] && ok "collection removed" || fail "remove failed: $out"
 echo "$out" | grep -q "cached data in .*coll-a/ was not removed" \
     && ok "cached data note printed" || fail "cache note missing: $out"
 grep -qx 'coll-a' "$COLLECTIONS_CONF" && fail "collection still in conf" || ok "collection removed from conf"
@@ -270,7 +270,7 @@ rc=$?
 [[ $rc -ne 0 && "$out" == *"signer not found"* ]] && ok "missing signer rejected" || fail "missing signer deleted: $out"
 
 out=$( cmd_signer_del "u@example" 2>&1 )
-echo "$out" | grep -q "Removed signer: u@example" && ok "signer removed" || fail "signer remove failed: $out"
+[[ "$out" == *"Removed signer: u@example"* ]] && ok "signer removed" || fail "signer remove failed: $out"
 grep -q '^u@example ' "$SIGNERS_CONF" && fail "signer still present" || ok "signer removed from conf"
 printf 'only@example ssh-ed25519 ONLYKEY\n' > "$SIGNERS_CONF"
 ( cmd_signer_del "only@example" ) &>/dev/null
@@ -292,14 +292,14 @@ echo "$out" | grep -q 'alpha.*Alpha package' && ok "search matches pkglist name/
 echo "$out" | grep -q 'alpha-coll.*(collection: coll)' && ok "search matches cached collection package" || fail "collection match missing: $out"
 
 out=$( cmd_search "ALPHA" 2>&1 )
-echo "$out" | grep -q 'alpha' && ok "search is case-insensitive" || fail "case-insensitive search failed: $out"
+[[ "$out" == *'alpha'* ]] && ok "search is case-insensitive" || fail "case-insensitive search failed: $out"
 
 out=$( cmd_search "nomatch-xyz" 2>&1 )
 [[ "$out" == *"No packages matching 'nomatch-xyz'"* ]] && ok "no match message" || fail "no match output: $out"
 
 rm -f "$PKGLIST"
 out=$( cmd_search "alpha" 2>&1 )
-echo "$out" | grep -q 'alpha-coll' && ok "search works without pkglist" || fail "collection search missing: $out"
+[[ "$out" == *'alpha-coll'* ]] && ok "search works without pkglist" || fail "collection search missing: $out"
 
 section "files"
 
@@ -397,12 +397,12 @@ mkdir -p "${DBDIR}/instcoll" "${COLLECTIONSDIR}/coll/instcoll"
 printf 'coll\n' > "${DBDIR}/instcoll/collection"
 printf 'PREFIX = /usr\n# collection-marker\n' > "${COLLECTIONSDIR}/coll/instcoll/Makefile"
 out=$( cmd_inspect instcoll 2>&1 )
-echo "$out" | grep -q 'collection-marker' && ok "inspect reads installed collection Makefile" || fail "collection inspect: $out"
+[[ "$out" == *'collection-marker'* ]] && ok "inspect reads installed collection Makefile" || fail "collection inspect: $out"
 
 mkdir -p "${SRCDIR}/srconly"
 printf 'PREFIX = /usr\n# source-marker\n' > "${SRCDIR}/srconly/Makefile"
 out=$( cmd_inspect srconly 2>&1 )
-echo "$out" | grep -q 'source-marker' && ok "inspect reads source cache Makefile" || fail "source inspect: $out"
+[[ "$out" == *'source-marker'* ]] && ok "inspect reads source cache Makefile" || fail "source inspect: $out"
 
 if [[ $EUID -eq 0 ]]; then
     skip "unreadable Makefile check requires non-root"
@@ -418,7 +418,7 @@ mkdir -p "${COLLECTIONSDIR}/coll/cachedpkg" "${COLLECTIONSDIR}/coll/.git"
 printf 'PREFIX = /usr\n# cached-marker\n' > "${COLLECTIONSDIR}/coll/cachedpkg/Makefile"
 printf 'coll\n' > "$COLLECTIONS_CONF"
 out=$( cmd_inspect cachedpkg 2>&1 )
-echo "$out" | grep -q 'cached-marker' && ok "inspect finds cached collection Makefile" || fail "cached inspect: $out"
+[[ "$out" == *'cached-marker'* ]] && ok "inspect finds cached collection Makefile" || fail "cached inspect: $out"
 
 REMOTEDIR="${TMPDIR_TEST}/remotes"
 REMOTEREPO="${REMOTEDIR}/inspectpkg"
@@ -427,11 +427,11 @@ printf 'PREFIX = /usr\n# remote-marker\n' > "${REMOTEREPO}/Makefile"
 git_commit "$REMOTEREPO" remote
 out=$( cmd_inspect inspectpkg "file://${REMOTEREPO}" 2>&1 )
 echo "$out" | grep -q 'Fetching .* ok' && ok "inspect clones explicit URL" || fail "clone output: $out"
-echo "$out" | grep -q 'remote-marker' && ok "inspect shows cloned Makefile" || fail "cloned Makefile missing: $out"
+[[ "$out" == *'remote-marker'* ]] && ok "inspect shows cloned Makefile" || fail "cloned Makefile missing: $out"
 
 printf 'file://%s\n' "$REMOTEDIR" > "$REPOS_CONF"
 out=$( cmd_inspect inspectpkg 2>&1 )
-echo "$out" | grep -q 'remote-marker' && ok "inspect resolves package name from repos" || fail "name inspect: $out"
+[[ "$out" == *'remote-marker'* ]] && ok "inspect resolves package name from repos" || fail "name inspect: $out"
 
 rm -f "$REPOS_CONF"
 out=$( ( cmd_inspect nosuchpkg ) 2>&1 )
@@ -454,7 +454,7 @@ printf '# failover-marker\n' > "${COLLECTIONSDIR}/coll/failover/Makefile"
 mkdir -p "${COLLECTIONSDIR}/coll/.git"
 printf 'coll\n' > "$COLLECTIONS_CONF"
 out=$( cmd_inspect failover "file://${TMPDIR_TEST}/missing" 2>&1 )
-echo "$out" | grep -q 'fail' && ok "inspect reports clone failure" || fail "clone fail not reported: $out"
-echo "$out" | grep -q 'failover-marker' && ok "inspect falls back to cached collection" || fail "fallback missing: $out"
+[[ "$out" == *'fail'* ]] && ok "inspect reports clone failure" || fail "clone fail not reported: $out"
+[[ "$out" == *'failover-marker'* ]] && ok "inspect falls back to cached collection" || fail "fallback missing: $out"
 
 summary
