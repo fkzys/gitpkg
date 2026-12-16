@@ -291,8 +291,9 @@ out=$( cmd_search "alpha" 2>&1 )
 echo "$out" | grep -q 'alpha.*Alpha package' && ok "search matches pkglist name/description" || fail "pkglist match missing: $out"
 echo "$out" | grep -q 'alpha-coll.*(collection: coll)' && ok "search matches cached collection package" || fail "collection match missing: $out"
 
-out=$( cmd_search "ALPHA" 2>&1 )
-[[ "$out" == *'alpha'* ]] && ok "search is case-insensitive" || fail "case-insensitive search failed: $out"
+out=$( cmd_search "AlPhA" 2>&1 )
+expected_line=$(printf '%-28s %s' alpha "Alpha package")
+[[ "$out" == *"$expected_line"* ]] && ok "search is case-insensitive" || fail "case-insensitive search failed: $out"
 
 out=$( cmd_search "nomatch-xyz" 2>&1 )
 [[ "$out" == *"No packages matching 'nomatch-xyz'"* ]] && ok "no match message" || fail "no match output: $out"
@@ -449,12 +450,17 @@ rc=$?
     && ok "inspect without Makefile fails" || fail "no Makefile inspect: $out"
 
 setup_paths
-mkdir -p "${COLLECTIONSDIR}/coll/failover"
-printf '# failover-marker\n' > "${COLLECTIONSDIR}/coll/failover/Makefile"
-mkdir -p "${COLLECTIONSDIR}/coll/.git"
+COLL_ORIGIN="${TMPDIR_TEST}/coll-origin"
+init_git "$COLL_ORIGIN"
+mkdir -p "${COLL_ORIGIN}/failover"
+printf '# failover-marker\n' > "${COLL_ORIGIN}/failover/Makefile"
+git_commit "$COLL_ORIGIN" init
+git clone -q "$COLL_ORIGIN" "${COLLECTIONSDIR}/coll"
+rm -rf "${COLLECTIONSDIR}/coll/failover"
 printf 'coll\n' > "$COLLECTIONS_CONF"
 out=$( cmd_inspect failover "file://${TMPDIR_TEST}/missing" 2>&1 )
-[[ "$out" == *'fail'* ]] && ok "inspect reports clone failure" || fail "clone fail not reported: $out"
-[[ "$out" == *'failover-marker'* ]] && ok "inspect falls back to cached collection" || fail "fallback missing: $out"
+[[ "$out" == *"Fetching file://${TMPDIR_TEST}/missing ... fail"* ]] \
+    && ok "inspect reports clone failure" || fail "clone fail not reported: $out"
+[[ "$out" == *'# failover-marker'* ]] && ok "inspect falls back to cached collection" || fail "fallback missing: $out"
 
 summary
