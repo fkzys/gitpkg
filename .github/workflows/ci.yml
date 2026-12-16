@@ -6,12 +6,14 @@ on:
       - 'gitpkg'
       - 'lib/**'
       - 'tests/*.sh'
+      - 'Makefile'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'gitpkg'
       - 'lib/**'
       - 'tests/*.sh'
+      - 'Makefile'
       - '.github/workflows/ci.yml'
 
 jobs:
@@ -24,18 +26,58 @@ jobs:
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/common.sh
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/sandbox.sh
           shellcheck -s bash -e SC1090,SC1091,SC1113,SC2034,SC2096,SC2153,SC2178 lib/package.sh
+          shellcheck -s bash -e SC1091,SC2015,SC2016,SC2030,SC2031,SC2034,SC2115,SC2181,SC2329 tests/*.sh
 
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
-      - run: bash tests/test.sh
-
-  integration:
-    runs-on: ubuntu-latest
-    steps:
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v6
+        with:
+          repository: fkzys/fkzys-tools
+          ref: 5b2a3b724dc7ad2853928c37a6fcc68f99059e3c
+          path: .fkzys-tools
+          persist-credentials: false
       - name: Install bubblewrap
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
-      - name: Run integration tests
-        run: sudo bash tests/test_integration.sh
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Allow unprivileged user namespaces
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run tests with coverage
+        env:
+          GITPKG_REQUIRE_REAL_BWRAP: 1
+        run: bash .fkzys-tools/bin/bash-coverage -p . --min-coverage 80 --badge bash-coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bash-coverage
+          path: bash-coverage.json
+          if-no-files-found: error
+
+  badge:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bash-coverage
+          path: badge-out
+      - name: Publish coverage badge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd badge-out
+          git init -q -b badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bash-coverage.json
+          git commit -q -m "chore: update coverage badge"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges

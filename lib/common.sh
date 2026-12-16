@@ -9,20 +9,30 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 readonly VERSION="0.9.1"
-readonly DBDIR="/var/lib/gitpkg"
-readonly SRCDIR="/var/cache/gitpkg"
-readonly COLLECTIONSDIR="${SRCDIR}/_collections"
-readonly LOCK_DIR="/run/gitpkg"
-readonly LOCK_FILE="${LOCK_DIR}/gitpkg.lock"
-readonly CONFDIR="/etc/gitpkg"
-readonly REPOS_CONF="${CONFDIR}/repos.conf"
-readonly MIRRORLIST="${CONFDIR}/mirrorlist"
-readonly PKGLIST="${CONFDIR}/pkglist"
-readonly COLLECTIONS_CONF="${CONFDIR}/collections.conf"
-readonly COLLECTIONS_LIST="${CONFDIR}/collections"
-readonly SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
-readonly SIGNERS_CONF="${CONFDIR}/signers.conf"
-readonly GITPKG_CONF="${CONFDIR}/gitpkg.conf"
+# Tests set _GITPKG_NO_INIT when sourcing to override these paths and SYSROOT.
+DBDIR="/var/lib/gitpkg"
+SRCDIR="/var/cache/gitpkg"
+COLLECTIONSDIR="${SRCDIR}/_collections"
+LOCK_DIR="/run/gitpkg"
+LOCK_FILE="${LOCK_DIR}/gitpkg.lock"
+CONFDIR="/etc/gitpkg"
+REPOS_CONF="${CONFDIR}/repos.conf"
+MIRRORLIST="${CONFDIR}/mirrorlist"
+PKGLIST="${CONFDIR}/pkglist"
+COLLECTIONS_CONF="${CONFDIR}/collections.conf"
+COLLECTIONS_LIST="${CONFDIR}/collections"
+SIGNERS_DEFAULT="${CONFDIR}/allowed_signers"
+SIGNERS_CONF="${CONFDIR}/signers.conf"
+GITPKG_CONF="${CONFDIR}/gitpkg.conf"
+
+# Test-only path prefix; symlinked parents under SYSROOT are not confined.
+SYSROOT=""
+
+if [[ ${_GITPKG_SOURCED:-0} -ne 1 || -z "${_GITPKG_NO_INIT:-}" ]]; then
+    readonly DBDIR SRCDIR COLLECTIONSDIR LOCK_DIR LOCK_FILE CONFDIR \
+        REPOS_CONF MIRRORLIST PKGLIST COLLECTIONS_CONF COLLECTIONS_LIST \
+        SIGNERS_DEFAULT SIGNERS_CONF GITPKG_CONF SYSROOT
+fi
 
 # Defaults, overridden by config, then by flags
 CLONE_TIMEOUT=120
@@ -53,6 +63,10 @@ readonly -A EXPECTED_PERMS=(
 
 # Output helpers
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+require_root() {
+    [[ $EUID -eq 0 ]] || die "must run as root"
+}
 
 
 _check_deps() {
@@ -222,16 +236,23 @@ _load_config() {
     done < "$GITPKG_CONF"
 }
 
-# Auto-initialization
-# Skipped when _GITPKG_NO_INIT is set (e.g. in test harnesses
-# that source common.sh only for constants and helpers).
-
-if [[ -z "${_GITPKG_NO_INIT:-}" ]]; then
+_install_traps() {
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
+}
+
+_init_runtime() {
+    _install_traps
     _load_config
+}
+
+# Auto-initialization
+# _GITPKG_NO_INIT skips traps and config loading when sourced by tests.
+
+if [[ ${_GITPKG_SOURCED:-0} -ne 1 || -z "${_GITPKG_NO_INIT:-}" ]]; then
+    _init_runtime
 fi
 
 _safe_read_commit() {

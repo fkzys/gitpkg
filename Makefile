@@ -1,4 +1,4 @@
-.PHONY: install uninstall reinstall install-conf man clean test test-root
+.PHONY: install uninstall reinstall install-conf man clean test
 
 PREFIX     = /usr
 SYSCONFDIR = /etc
@@ -76,8 +76,17 @@ install-conf:
 	done
 	@echo "All configs force-installed."
 
-test:
-	bash tests/test.sh
+UNIT_TESTS = \
+	tests/test.sh \
+	tests/test_common.sh \
+	tests/test_package.sh \
+	tests/test_commands.sh \
+	tests/test_flows.sh \
+	tests/test_integration.sh
 
-test-root:
-	sudo bash tests/test_integration.sh
+test:
+	@for t in $(UNIT_TESTS); do \
+		echo ""; \
+		echo "━━━ $$t ━━━"; \
+		bash "$$t" || exit 1; \
+	done

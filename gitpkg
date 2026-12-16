@@ -9,8 +9,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-set -euo pipefail
-export GIT_TERMINAL_PROMPT=0
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    set -euo pipefail
+    export GIT_TERMINAL_PROMPT=0
+    _GITPKG_SOURCED=0
+else
+    _GITPKG_SOURCED=1
+fi
 
 readonly LIBDIR="/usr/lib/gitpkg"
 _src() { local p; p=$(verify-lib "$1" "$LIBDIR/") && source "$p" || exit 1; }
@@ -167,7 +172,7 @@ cmd_install() {
     local nosig="$1"; shift
 
     [[ $# -gt 0 ]] || die "usage: gitpkg install <name>... [--needed] [--skip-inspect] [-n]"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     _check_deps
     acquire_lock
@@ -344,7 +349,7 @@ _install_single() {
 }
 
 cmd_update() {
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     _check_deps
     acquire_lock
@@ -638,7 +643,7 @@ cmd_remove() {
     local -a names=("$@")
 
     [[ ${#names[@]} -gt 0 ]] || die "usage: gitpkg remove <name> [name...]"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     local name errors=0
     for name in "${names[@]}"; do
@@ -813,9 +818,10 @@ cmd_files() {
 
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
-        if [[ -L "/${f}" ]]; then
-            printf '/%s -> %s\n' "$f" "$(readlink "/${f}")"
-        elif [[ -f "/${f}" ]]; then
+        local path="${SYSROOT}/${f}"
+        if [[ -L "$path" ]]; then
+            printf '/%s -> %s\n' "$f" "$(readlink "$path")"
+        elif [[ -f "$path" ]]; then
             printf '/%s\n' "$f"
         else
             printf '/%s  (missing)\n' "$f"
@@ -826,7 +832,7 @@ cmd_files() {
 cmd_verify() {
     local fix="$1"
     local name="${2:-}"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     if [[ -n "$name" ]]; then
         _verify_package "$name"
@@ -838,7 +844,7 @@ cmd_verify() {
 cmd_repo_add() {
     local url="${1:-}"
     [[ -n "$url" ]] || die "usage: gitpkg repo-add <base_url>"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     [[ "$url" =~ ^https?:// ]] || die "invalid URL: ${url}"
 
@@ -861,7 +867,7 @@ cmd_repo_add() {
 cmd_repo_del() {
     local url="${1:-}"
     [[ -n "$url" ]] || die "usage: gitpkg repo-del <base_url>"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     url="${url%/}"
 
@@ -922,7 +928,7 @@ cmd_repo_list() {
 cmd_collection_add() {
     local name="${1:-}"
     [[ -n "$name" ]] || die "usage: gitpkg collection-add <name>"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || die "invalid collection name: ${name}"
 
@@ -945,7 +951,7 @@ cmd_collection_add() {
 cmd_collection_del() {
     local name="${1:-}"
     [[ -n "$name" ]] || die "usage: gitpkg collection-del <name>"
-    [[ $EUID -eq 0 ]] || die "must run as root"
+    require_root
 
     if [[ -f "$COLLECTIONS_LIST" ]] && grep -qxF "$name" "$COLLECTIONS_LIST" 2>/dev/null; then
         die "cannot remove default collection '${name}' — edit ${COLLECTIONS_LIST} manually"
@@ -1009,7 +1015,7 @@ cmd_search() {
     if [[ -f "$PKGLIST" && -r "$PKGLIST" ]]; then
         while IFS='|' read -r pname pdesc; do
             [[ -z "$pname" || "$pname" == \#* ]] && continue
-            if printf '%s %s' "$pname" "$pdesc" | grep -qi -- "$query"; then
+            if grep -qi -- "$query" <<< "${pname} ${pdesc}"; then
                 found=1
                 printf '%-28s %s\n' "$pname" "$pdesc"
             fi
@@ -1027,7 +1033,7 @@ cmd_search() {
             [[ -f "${subdir}Makefile" ]] || continue
             local pkgname
             pkgname=$(basename "$subdir")
-            if printf '%s' "$pkgname" | grep -qi -- "$query"; then
+            if grep -qi -- "$query" <<< "$pkgname"; then
                 found=1
                 printf '%-28s (collection: %s)\n' "$pkgname" "$coll"
             fi
@@ -1043,7 +1049,7 @@ cmd_signer_add() {
 
     [[ -n "$principal" ]] || die "usage: gitpkg signer-add <principal> <ssh-pubkey>"
     [[ -n "$pubkey" ]]    || die "usage: gitpkg signer-add <principal> <ssh-pubkey>"
-    [[ $EUID -eq 0 ]]     || die "must run as root"
+    require_root
 
     [[ "$pubkey" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]] ]] \
         || die "invalid SSH public key format: must start with key type (ssh-ed25519, ssh-rsa, ...)"
@@ -1067,7 +1073,7 @@ cmd_signer_add() {
 cmd_signer_del() {
     local principal="${1:-}"
     [[ -n "$principal" ]] || die "usage: gitpkg signer-del <principal>"
-    [[ $EUID -eq 0 ]]     || die "must run as root"
+    require_root
 
     if [[ -f "$SIGNERS_DEFAULT" ]] && grep -q "^${principal} " "$SIGNERS_DEFAULT" 2>/dev/null; then
         die "cannot remove default signer '${principal}' — edit ${SIGNERS_DEFAULT} manually"
@@ -1116,66 +1122,72 @@ cmd_signer_list() {
     [[ $found -eq 1 ]] || echo "No signers configured. Use 'gitpkg signer-add <principal> <ssh-pubkey>'."
 }
 
-case "${1:-}" in
-    -h|--help)    show_help ;;
-    -V|--version) echo "gitpkg v${VERSION}"; exit 0 ;;
-esac
-
-COMMAND="${1:-}"
-[[ -n "$COMMAND" ]] || show_help
-shift
-
-DRY_RUN=0
-YES=0
-FIX=0
-SKIP_INSPECT=0
-NEEDED=0
-NODEPS=0
-NOSIG=0
-ARGS=()
-
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -n|--dry-run)    DRY_RUN=1; shift ;;
-        -y|--yes)        YES=1; shift ;;
-        --fix)           FIX=1; shift ;;
-        --skip-inspect)  SKIP_INSPECT=1; shift ;;
-        --needed)        NEEDED=1; shift ;;
-        --nodeps)        NODEPS=1; shift ;;
-        --nosig)         NOSIG=1; shift ;;
-        --clone-timeout)
-            [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--clone-timeout requires a numeric value"
-            CLONE_TIMEOUT="$2"; shift 2 ;;
-        --fetch-timeout)
-            [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--fetch-timeout requires a numeric value"
-            FETCH_TIMEOUT="$2"; shift 2 ;;
-        --status-timeout)
-            [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--status-timeout requires a numeric value"
-            STATUS_TIMEOUT="$2"; shift 2 ;;
-        -h|--help)       show_help ;;
-        -*)              die "unknown option: $1" ;;
-        *)               ARGS+=("$1"); shift ;;
+main() {
+    case "${1:-}" in
+        -h|--help)    show_help ;;
+        -V|--version) echo "gitpkg v${VERSION}"; exit 0 ;;
     esac
-done
 
-case "$COMMAND" in
-    install)         cmd_install "$DRY_RUN" "$SKIP_INSPECT" "$NEEDED" "$NODEPS" "$NOSIG" ${ARGS[@]+"${ARGS[@]}"} ;;
-    update)          cmd_update "$DRY_RUN" "$SKIP_INSPECT" "$NODEPS" "$NOSIG" ${ARGS[@]+"${ARGS[@]}"} ;;
-    remove)          cmd_remove "$DRY_RUN" "$YES" "$NODEPS" ${ARGS[@]+"${ARGS[@]}"} ;;
-    list)            cmd_list ;;
-    status)          cmd_status ;;
-    files)           cmd_files "${ARGS[0]:-}" ;;
-    inspect)         cmd_inspect "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
-    verify)          cmd_verify "$FIX" "${ARGS[0]:-}" ;;
-    repo-add)        cmd_repo_add "${ARGS[0]:-}" ;;
-    repo-del)        cmd_repo_del "${ARGS[0]:-}" ;;
-    repo-list)       cmd_repo_list ;;
-    collection-add)  cmd_collection_add "${ARGS[0]:-}" ;;
-    collection-del)  cmd_collection_del "${ARGS[0]:-}" ;;
-    collection-list) cmd_collection_list ;;
-    signer-add)      cmd_signer_add ${ARGS[@]+"${ARGS[@]}"} ;;
-    signer-del)      cmd_signer_del "${ARGS[0]:-}" ;;
-    signer-list)     cmd_signer_list ;;
-    search)          cmd_search "${ARGS[0]:-}" ;;
-    *)               die "unknown command: $COMMAND" ;;
-esac
+    COMMAND="${1:-}"
+    [[ -n "$COMMAND" ]] || show_help
+    shift
+
+    DRY_RUN=0
+    YES=0
+    FIX=0
+    SKIP_INSPECT=0
+    NEEDED=0
+    NODEPS=0
+    NOSIG=0
+    ARGS=()
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -n|--dry-run)    DRY_RUN=1; shift ;;
+            -y|--yes)        YES=1; shift ;;
+            --fix)           FIX=1; shift ;;
+            --skip-inspect)  SKIP_INSPECT=1; shift ;;
+            --needed)        NEEDED=1; shift ;;
+            --nodeps)        NODEPS=1; shift ;;
+            --nosig)         NOSIG=1; shift ;;
+            --clone-timeout)
+                [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--clone-timeout requires a numeric value"
+                CLONE_TIMEOUT="$2"; shift 2 ;;
+            --fetch-timeout)
+                [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--fetch-timeout requires a numeric value"
+                FETCH_TIMEOUT="$2"; shift 2 ;;
+            --status-timeout)
+                [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die "--status-timeout requires a numeric value"
+                STATUS_TIMEOUT="$2"; shift 2 ;;
+            -h|--help)       show_help ;;
+            -*)              die "unknown option: $1" ;;
+            *)               ARGS+=("$1"); shift ;;
+        esac
+    done
+
+    case "$COMMAND" in
+        install)         cmd_install "$DRY_RUN" "$SKIP_INSPECT" "$NEEDED" "$NODEPS" "$NOSIG" ${ARGS[@]+"${ARGS[@]}"} ;;
+        update)          cmd_update "$DRY_RUN" "$SKIP_INSPECT" "$NODEPS" "$NOSIG" ${ARGS[@]+"${ARGS[@]}"} ;;
+        remove)          cmd_remove "$DRY_RUN" "$YES" "$NODEPS" ${ARGS[@]+"${ARGS[@]}"} ;;
+        list)            cmd_list ;;
+        status)          cmd_status ;;
+        files)           cmd_files "${ARGS[0]:-}" ;;
+        inspect)         cmd_inspect "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
+        verify)          cmd_verify "$FIX" "${ARGS[0]:-}" ;;
+        repo-add)        cmd_repo_add "${ARGS[0]:-}" ;;
+        repo-del)        cmd_repo_del "${ARGS[0]:-}" ;;
+        repo-list)       cmd_repo_list ;;
+        collection-add)  cmd_collection_add "${ARGS[0]:-}" ;;
+        collection-del)  cmd_collection_del "${ARGS[0]:-}" ;;
+        collection-list) cmd_collection_list ;;
+        signer-add)      cmd_signer_add ${ARGS[@]+"${ARGS[@]}"} ;;
+        signer-del)      cmd_signer_del "${ARGS[0]:-}" ;;
+        signer-list)     cmd_signer_list ;;
+        search)          cmd_search "${ARGS[0]:-}" ;;
+        *)               die "unknown command: $COMMAND" ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

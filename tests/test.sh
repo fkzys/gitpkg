@@ -9,7 +9,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-source "$(dirname "${BASH_SOURCE[0]}")/test_harness.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 section "_validate_path"
 
@@ -195,6 +195,163 @@ EOF
 _has_make_target "$MAKEDIR" install && ok "install-only Makefile" || fail "install-only Makefile rejected"
 _has_make_target "$MAKEDIR" build   && fail "build found in install-only" || ok "build absent in install-only"
 
+section "_build_bwrap_args"
+
+_args_has_seq() {
+    local file="$1"; shift
+    local -a args=() expected=("$@")
+    mapfile -d '' -t args < "$file"
+    local i j
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        for ((j = 0; j < ${#expected[@]}; j++)); do
+            [[ "${args[$((i + j))]:-}" == "${expected[$j]}" ]] || continue 2
+        done
+        return 0
+    done
+    return 1
+}
+
+ARGS_FILE="${TMPDIR_TEST}/bwrap.args"
+_build_bwrap_args > "$ARGS_FILE"
+
+for flag in --die-with-parent --new-session --unshare-pid --unshare-uts --unshare-ipc --clearenv; do
+    _args_has_seq "$ARGS_FILE" "$flag" && ok "includes ${flag}" || fail "missing ${flag}"
+done
+_args_has_seq "$ARGS_FILE" --setenv PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    && ok "sets clean PATH" || fail "clean PATH missing"
+_args_has_seq "$ARGS_FILE" --setenv HOME "$HOME" \
+    && ok "preserves HOME" || fail "HOME missing"
+_args_has_seq "$ARGS_FILE" --setenv TERM dumb \
+    && ok "sets TERM=dumb" || fail "TERM missing"
+_args_has_seq "$ARGS_FILE" --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run \
+    && ok "mounts proc, dev, tmp and run" || fail "base mounts missing"
+
+if [[ -d /usr ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /usr /usr \
+        && ok "ro-binds /usr" || fail "/usr not bound"
+fi
+if [[ -L /bin ]]; then
+    _args_has_seq "$ARGS_FILE" --symlink "$(readlink /bin)" /bin \
+        && ok "preserves symlinked /bin" || fail "/bin symlink missing"
+elif [[ -d /bin ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /bin /bin \
+        && ok "ro-binds /bin" || fail "/bin not bound"
+fi
+if [[ -d /etc ]]; then
+    _args_has_seq "$ARGS_FILE" --ro-bind /etc /etc \
+        && ok "ro-binds /etc" || fail "/etc not bound"
+fi
+
+section "_sandboxed_make"
+
+SANDBOX_WORK="${TMPDIR_TEST}/sandbox-work"
+SANDBOX_DEST="${TMPDIR_TEST}/sandbox-dest"
+SANDBOX_HOME="${TMPDIR_TEST}/sandbox-home"
+mkdir -p "$SANDBOX_WORK" "$SANDBOX_DEST" "${SANDBOX_HOME}/.cache" "${SANDBOX_HOME}/.dotnet"
+cat > "${SANDBOX_WORK}/Makefile" <<'MK'
+build:
+	@printf 'built\n' > built.marker
+install:
+	@printf 'installed\n' > "$(DESTDIR)/stamp"
+MK
+
+BWRAP_LOG="${TMPDIR_TEST}/bwrap.log"
+export BWRAP_LOG
+export MAKEFLAGS="--no-print-directory"
+SAVED_HOME="$HOME"
+HOME="$SANDBOX_HOME"
+export HOME
+
+_sandboxed_make install "$SANDBOX_WORK" "$SANDBOX_DEST"
+rc=$?
+[[ $rc -eq 0 && "$(cat "${SANDBOX_DEST}/stamp")" == "installed" ]] \
+    && ok "sandboxed make install runs through bwrap" || fail "sandboxed install failed rc=$rc"
+
+_args_has_seq "$BWRAP_LOG" --clearenv && ok "make inherits bwrap args" || fail "bwrap args not passed"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_WORK" "$SANDBOX_WORK" \
+    && ok "binds work directory" || fail "work bind missing"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_DEST" "$SANDBOX_DEST" \
+    && ok "binds destination directory" || fail "destination bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv MAKEFLAGS "--no-print-directory" \
+    && ok "forwards MAKEFLAGS" || fail "MAKEFLAGS missing"
+_args_has_seq "$BWRAP_LOG" --bind "${SANDBOX_HOME}/.cache" "${SANDBOX_HOME}/.cache" \
+    && ok "binds cache directory" || fail "cache bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv XDG_CACHE_HOME "${SANDBOX_HOME}/.cache" \
+    && ok "sets XDG_CACHE_HOME" || fail "XDG_CACHE_HOME missing"
+_args_has_seq "$BWRAP_LOG" --bind "${SANDBOX_HOME}/.dotnet" "${SANDBOX_HOME}/.dotnet" \
+    && ok "binds dotnet directory" || fail "dotnet bind missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_CLI_HOME "$SANDBOX_HOME" \
+    && ok "sets DOTNET_CLI_HOME" || fail "DOTNET_CLI_HOME missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_NOLOGO 1 \
+    && ok "sets DOTNET_NOLOGO" || fail "DOTNET_NOLOGO missing"
+_args_has_seq "$BWRAP_LOG" --setenv DOTNET_CLI_TELEMETRY_OPTOUT 1 \
+    && ok "sets DOTNET_CLI_TELEMETRY_OPTOUT" || fail "DOTNET_CLI_TELEMETRY_OPTOUT missing"
+_args_has_seq "$BWRAP_LOG" -- make -C "$SANDBOX_WORK" install "DESTDIR=$SANDBOX_DEST" \
+    && ok "passes make target and DESTDIR after --" || fail "make invocation wrong"
+
+_sandboxed_make build "$SANDBOX_WORK"
+rc=$?
+[[ $rc -eq 0 && -f "${SANDBOX_WORK}/built.marker" ]] \
+    && ok "sandboxed build without destdir succeeds" || fail "sandboxed build failed rc=$rc"
+_args_has_seq "$BWRAP_LOG" -- make -C "$SANDBOX_WORK" build \
+    && ok "passes build target without DESTDIR" || fail "build invocation wrong"
+_args_has_seq "$BWRAP_LOG" --bind "$SANDBOX_DEST" "$SANDBOX_DEST" \
+    && fail "destdir bound for build" || ok "no destination bind for build"
+
+unset BWRAP_LOG MAKEFLAGS
+HOME="$SAVED_HOME"
+export HOME
+
+section "real bwrap sandbox"
+
+REAL_WORK="${TMPDIR_TEST}/real-work"
+REAL_DEST="${TMPDIR_TEST}/real-dest"
+REAL_HOME="${TMPDIR_TEST}/real-home"
+OUTSIDE_FILE="${TMPDIR_TEST}/outside-secret"
+mkdir -p "$REAL_WORK" "$REAL_DEST" "${REAL_HOME}/.cache"
+printf 'secret\n' > "$OUTSIDE_FILE"
+cat > "${REAL_WORK}/Makefile" <<MK
+OUTSIDE_FILE := ${OUTSIDE_FILE}
+real:
+	@printf 'installed\n' > "\$(DESTDIR)/stamp"
+	@if [ -e "\$(OUTSIDE_FILE)" ]; then echo visible; else echo hidden; fi > "\$(DESTDIR)/outside"
+	@printf '%s\n' "\$\${REAL_SECRET_VAR:-unset}" > "\$(DESTDIR)/env"
+	@if awk '\$\$2 == "/usr" && \$\$4 ~ /^ro/ { found=1 } END { exit !found }' /proc/mounts; then echo read-only; else echo writable; fi > "\$(DESTDIR)/usr-mount"
+MK
+
+_skip_or_fail() {
+    if [[ -n "${GITPKG_REQUIRE_REAL_BWRAP:-}" ]]; then
+        fail "$1"
+    else
+        skip "$1"
+    fi
+}
+
+REAL_BWRAP=$(PATH="$ORIG_PATH" command -v bwrap || true)
+if [[ -z "$REAL_BWRAP" ]]; then
+    _skip_or_fail "real bwrap not installed"
+elif ! "$REAL_BWRAP" --ro-bind / / --dev /dev --proc /proc -- true &>/dev/null; then
+    _skip_or_fail "real bwrap cannot create namespaces"
+else
+    (
+        PATH="$ORIG_PATH"
+        HOME="$REAL_HOME"
+        REAL_SECRET_VAR=leaked
+        export PATH HOME REAL_SECRET_VAR
+        _sandboxed_make real "$REAL_WORK" "$REAL_DEST"
+    )
+    rc=$?
+    [[ $rc -eq 0 ]] && ok "real bwrap runs make target" || fail "real bwrap make failed rc=$rc"
+    [[ "$(cat "${REAL_DEST}/stamp" 2>/dev/null)" == "installed" ]] \
+        && ok "real bwrap writes DESTDIR" || fail "real bwrap DESTDIR output missing"
+    [[ "$(cat "${REAL_DEST}/outside" 2>/dev/null)" == "hidden" ]] \
+        && ok "real bwrap hides host /tmp paths" || fail "real bwrap exposed host /tmp path"
+    [[ "$(cat "${REAL_DEST}/env" 2>/dev/null)" == "unset" ]] \
+        && ok "real bwrap clears host environment" || fail "real bwrap leaked environment"
+    [[ "$(cat "${REAL_DEST}/usr-mount" 2>/dev/null)" == "read-only" ]] \
+        && ok "real bwrap mounts /usr read-only" || fail "real bwrap /usr not read-only"
+fi
+
 section "_is_url"
 
 _is_url "https://github.com/user/repo"         && ok "https URL detected"    || fail "https URL not detected"
@@ -264,9 +421,6 @@ PATH="$_saved_path"
 
 section "_verify_permissions"
 
-# shellcheck source=../lib/package.sh
-source "${PROJECT_ROOT}/lib/package.sh"
-
 PERMS_BIN="${TMPDIR_TEST}/perms_bin"
 # Mode absent from EXPECTED_PERMS, so every existing dir is seen as anomalous.
 sentinel=777
@@ -297,6 +451,7 @@ make_mock_in "$PERMS_BIN" chmod 'case "$2" in */faildir) exit 1 ;; *) exit 0 ;; 
 _verify_partial_repair() {
     bash -c '
         set -uo pipefail
+        SYSROOT=""
         source "$1/lib/package.sh"
         declare -A EXPECTED_PERMS=(["$2"]=700 ["$3"]=700)
         PATH="$4:$PATH"
